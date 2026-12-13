@@ -162,7 +162,7 @@
                                         <span>北京时间</span>
                                         <div v-if="!templateStatus.tasks.length" style="margin-top:10px">尚未设置配置切换任务</div>
                                         <div v-for="(task,index) in templateStatus.tasks" :key="'saved-'+index" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #eee">
-                                            <strong>[[task.Time]]</strong><span>[[dayLabel(task.Days)]]</span>
+                                            <strong>[[task.Time]]</strong><span>[[taskLabel(task)]]</span>
                                             <span>→ [[configLabel(task.Target,templateStatus.names)]]</span>
                                             <a-tag v-if="templateStatus.running && task.Target===templateStatus.active" color="green">已启用</a-tag>
                                             <a-tag v-else>未启用</a-tag>
@@ -194,7 +194,7 @@
                                 </div>
                                 <div v-for="(t,i) in plan.Tasks" :key="i" style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:10px 0;border-bottom:1px solid #eee">
                                     <a-switch v-model="t.Enabled"></a-switch><strong>[[t.Time]]</strong>
-                                    <span>[[dayLabel(t.Days)]]</span><span>→ [[configLabel(t.Target,plan.Names)]]</span>
+                                    <span>[[taskLabel(t)]]</span><span>→ [[configLabel(t.Target,plan.Names)]]</span>
                                     <a @click="editTask(i)">编辑</a><a-popconfirm title="删除该任务？" @confirm="plan.Tasks.splice(i,1)"><a>删除</a></a-popconfirm>
                                 </div>
                                 <a-modal title="计划任务（北京时间）" :visible="!!taskDraft" @cancel="taskDraft=null" @ok="commitTask" ok-text="确定" cancel-text="取消">
@@ -202,9 +202,25 @@
                                         <a-form-item label="执行时间"><input type="time" v-model="taskDraft.Time"></a-form-item>
                                         <a-form-item label="重复周期">
                                             <a-radio-group v-model="dayMode" @change="chooseDays">
-                                                <a-radio v-for="(label,k) in ['每天','工作日','周末','自定义']" :key="k" :value="k">[[label]]</a-radio>
+                                                <a-radio v-for="(label,k) in ['每天','工作日','周末','自定义','每月']" :key="k" :value="k">[[label]]</a-radio>
                                             </a-radio-group>
                                             <a-checkbox-group v-if="dayMode===3" v-model="taskDraft.Days" :options="dayOptions"></a-checkbox-group>
+                                            <div v-if="dayMode===4">
+                                                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                                                    <a-select v-model="monthStart" @change="applyMonthRange" style="width:82px" aria-label="起始日">
+                                                        <a-select-option v-for="d in 31" :key="d" :value="d">[[d]] 日</a-select-option>
+                                                    </a-select>
+                                                    <span>至 [[monthStart>monthEnd?'次月':'']]</span>
+                                                    <a-select v-model="monthEnd" @change="applyMonthRange" style="width:82px" aria-label="结束日">
+                                                        <a-select-option v-for="d in 31" :key="d" :value="d">[[d]] 日</a-select-option>
+                                                    </a-select>
+                                                    <a-button @click="selectMonthRange">选中区间</a-button>
+                                                </div>
+                                                <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin:10px 0">
+                                                    <a-button v-for="d in 31" :key="d" :type="taskDraft.Days.includes(d)?'primary':'default'" style="padding:0" :aria-pressed="taskDraft.Days.includes(d)" @click="toggleMonthDay(d)">[[d]]</a-button>
+                                                </div>
+                                                <div style="line-height:1.6">[[taskDraft.Days.length?taskLabel(taskDraft):'请选择日期']]。可点击日期增减，蓝色为已选。每月自动跳过不存在的日期。</div>
+                                            </div>
                                         </a-form-item>
                                         <a-form-item label="切换目标"><a-radio-group v-model="taskDraft.Target"><a-radio v-for="(n,k) in plan.Names" :key="k" :value="k+1">[[configLabel(k+1,plan.Names)]]</a-radio></a-radio-group></a-form-item>
                                         <a-form-item label="启用任务"><a-switch v-model="taskDraft.Enabled"></a-switch></a-form-item>
@@ -381,7 +397,7 @@
             spinning: false,
             oldAllSetting: new AllSetting(),
             allSetting: new AllSetting(),
-            templateTab:'0', templateStatus:{}, statusError:false, taskDraft:null, taskIndex:-1, dayMode:0,
+            templateTab:'0', templateStatus:{}, statusError:false, taskDraft:null, taskIndex:-1, dayMode:0, monthStart:1, monthEnd:10,
             plan:{Names:['配置一','配置二'],Second:'',Enabled:false,Tasks:[]},
             dayOptions:[1,2,3,4,5,6,0].map(value=>({value,label:'周'+'日一二三四五六'[value]})),
             saveBtnDisable: true,
@@ -453,20 +469,61 @@
                 const key=days.slice().sort().join('');
                 return ({'0123456':'每天','12345':'工作日','06':'周末'})[key]||days.map(d=>'周'+'日一二三四五六'[d]).join('、');
             },
+            monthRanges(days){
+                const ranges=[];
+                for(const d of days.slice().sort((a,b)=>a-b)){
+                    const last=ranges[ranges.length-1];
+                    if(last&&last[1]+1===d)last[1]=d;
+                    else ranges.push([d,d]);
+                }
+                if(ranges.length>1&&ranges[0][0]===1&&ranges[ranges.length-1][1]===31){
+                    const end=ranges.shift()[1];
+                    ranges[ranges.length-1][1]=end;
+                }
+                return ranges;
+            },
+            taskLabel(t){
+                if(!t.Monthly)return this.dayLabel(t.Days);
+                return '每月 '+this.monthRanges(t.Days).map(([a,b])=>a===b?a+' 日':a+' 日至'+(a>b?'次月 ':' ')+b+' 日').join('、');
+            },
+            applyMonthRange(){this.$nextTick(()=>{if(this.taskDraft&&this.dayMode===4)this.selectMonthRange()})},
+            selectMonthRange(){
+                const days=[];
+                for(let d=1;d<=31;d++){
+                    if(this.monthStart<=this.monthEnd ? d>=this.monthStart&&d<=this.monthEnd : d>=this.monthStart||d<=this.monthEnd)days.push(d);
+                }
+                this.taskDraft.Days=days;
+            },
+            toggleMonthDay(d){
+                const days=this.taskDraft.Days;
+                const i=days.indexOf(d);
+                if(i<0)days.push(d);else days.splice(i,1);
+            },
             editTask(i){
                 this.taskIndex=i;
                 this.taskDraft=i<0?{Time:'08:00',Days:[1,2,3,4,5,6,0],Target:1,Enabled:true}:JSON.parse(JSON.stringify(this.plan.Tasks[i]));
+                this.monthStart=1;
+                this.monthEnd=10;
+                if(this.taskDraft.Monthly){
+                    this.dayMode=4;
+                    [this.monthStart,this.monthEnd]=this.monthRanges(this.taskDraft.Days)[0];
+                    return;
+                }
                 const mode=['每天','工作日','周末'].indexOf(this.dayLabel(this.taskDraft.Days));
                 this.dayMode=mode<0?3:mode;
             },
             chooseDays(e){
+                const monthly=e.target.value===4;
+                if(this.taskDraft.Monthly&&!monthly)this.taskDraft.Days=[];
+                this.$set(this.taskDraft,'Monthly',monthly);
+                if(monthly){this.selectMonthRange();return}
                 const days=[[1,2,3,4,5,6,0],[1,2,3,4,5],[6,0]][e.target.value];
                 if(days)this.taskDraft.Days=days;
             },
             commitTask(){
                 const t=this.taskDraft;
-                if(!t.Time||!t.Days.length)return this.$message.error('请选择时间和星期');
-                if(t.Enabled&&this.plan.Tasks.some((v,i)=>i!==this.taskIndex&&v.Enabled&&v.Time===t.Time&&v.Days.some(d=>t.Days.includes(d))))return this.$message.error('该时间已有任务');
+                if(!t.Time||!t.Days.length)return this.$message.error('请选择时间和重复日期');
+                if(t.Enabled&&this.plan.Tasks.some((v,i)=>i!==this.taskIndex&&v.Enabled&&v.Time===t.Time&&(!!v.Monthly!==!!t.Monthly||v.Days.some(d=>t.Days.includes(d)))))return this.$message.error('该时间已有日期重叠的任务');
                 if(this.taskIndex<0)this.plan.Tasks.push(t);else this.plan.Tasks.splice(this.taskIndex,1,t);
                 this.taskDraft=null;
             },

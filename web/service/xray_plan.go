@@ -26,6 +26,7 @@ type templateTask struct {
 	Days    []int
 	Target  int
 	Enabled bool
+	Monthly bool `json:"Monthly,omitempty"`
 }
 type templatePlan struct {
 	Names   []string
@@ -60,24 +61,37 @@ func parsePlan(s *entity.AllSetting) (templatePlan, error) {
 	if err := json.Unmarshal([]byte(p.Second), new(xray.Config)); err != nil {
 		return p, err
 	}
-	seen := map[string]bool{}
+	// Each day of the month can eventually coincide with any weekday.
+	type occupied struct {
+		monthly bool
+		days    map[int]bool
+	}
+	seen := map[string]occupied{}
 	for _, task := range p.Tasks {
 		t, err := time.Parse("15:04", task.Time)
 		if err != nil || t.Format("15:04") != task.Time || len(task.Days) == 0 || task.Target < 1 || task.Target > 2 {
-			return p, errors.New("任务需要有效的时间、星期和目标模板")
+			return p, errors.New("任务需要有效的时间、重复周期和目标模板")
+		}
+		slot, exists := seen[task.Time]
+		if !exists {
+			slot = occupied{task.Monthly, map[int]bool{}}
 		}
 		for _, d := range task.Days {
-			if d < 0 || d > 6 {
+			if task.Monthly {
+				if d < 1 || d > 31 {
+					return p, errors.New("每月日期必须在 1 至 31 日之间")
+				}
+			} else if d < 0 || d > 6 {
 				return p, errors.New("星期无效")
 			}
 			if !task.Enabled {
 				continue
 			}
-			k := fmt.Sprint(d, task.Time)
-			if seen[k] {
-				return p, fmt.Errorf("%s 存在重复的执行时间", task.Time)
+			if slot.monthly != task.Monthly || slot.days[d] {
+				return p, fmt.Errorf("%s 存在重叠的执行日期", task.Time)
 			}
-			seen[k] = true
+			slot.days[d] = true
+			seen[task.Time] = slot
 		}
 	}
 	return p, nil
@@ -88,31 +102,46 @@ type occurrence struct {
 	Target int
 }
 
-// Include both ends of a full week for a single weekly task.
+// Walk actual calendar dates so a missing 31st never rolls into the next month.
+// Two successive occurrences of the 31st can be 61 days apart.
 func (p templatePlan) window(now time.Time) (prev, next occurrence) {
 	if !p.Enabled {
 		return
 	}
 	now = now.In(common.ShanghaiLocation)
-	for i := -7; i <= 7; i++ {
-		date := now.AddDate(0, 0, i)
-		for _, task := range p.Tasks {
-			if !task.Enabled {
+	for _, task := range p.Tasks {
+		if !task.Enabled {
+			continue
+		}
+		span := 7
+		if task.Monthly {
+			span = 62
+		}
+		clock, _ := time.Parse("15:04", task.Time)
+		base := time.Date(now.Year(), now.Month(), now.Day(), clock.Hour(), clock.Minute(), 0, 0, now.Location())
+		var days [32]bool
+		for _, d := range task.Days {
+			days[d] = true
+		}
+		for i := -span; i <= span; i++ {
+			date := base.AddDate(0, 0, i)
+			day := int(date.Weekday())
+			if task.Monthly {
+				day = date.Day()
+			}
+			if !days[day] {
 				continue
 			}
-			for _, day := range task.Days {
-				if int(date.Weekday()) != day {
-					continue
+			at := date.Unix()
+			if at <= now.Unix() {
+				if at > prev.At {
+					prev = occurrence{at, task.Target}
 				}
-				clock, _ := time.Parse("15:04", task.Time)
-				at := time.Date(date.Year(), date.Month(), date.Day(), clock.Hour(), clock.Minute(), 0, 0, date.Location()).Unix()
-				if at <= now.Unix() {
-					if at > prev.At {
-						prev = occurrence{at, task.Target}
-					}
-				} else if next.At == 0 || at < next.At {
+			} else {
+				if next.At == 0 || at < next.At {
 					next = occurrence{at, task.Target}
 				}
+				break
 			}
 		}
 	}
