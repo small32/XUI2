@@ -146,9 +146,54 @@
                                     <p>现有终端可运行 <code>source /etc/profile.d/xui-proxy.sh</code>。关闭后重启面板，并重新登录终端以清除已有代理环境。</p>
                                 </a-form-item>
                             </a-form>
-                            <a-list item-layout="horizontal" style="background: white">
-                                <setting-list-item type="textarea" title="xray 配置模版" desc="以该模版为基础生成最终的 xray 配置文件，重启面板生效" v-model="allSetting.xrayTemplateConfig"></setting-list-item>
-                            </a-list>
+                            <section style="background:white;padding:0 20px 24px">
+                                <h3>Xray 配置模板</h3>
+                                <p v-if="templateStatus.names">[[templateStatus.pending?'已保存，待应用':templateStatus.running?'当前运行':'当前选择（Xray 未运行）']]
+                                    <a-tag :color="templateStatus.pending?'orange':templateStatus.running?'green':'default'">[[templateStatus.names[templateStatus.active-1]]]</a-tag>
+                                    <span v-if="templateStatus.next.At">下次执行（北京时间） [[planTime(templateStatus.next.At)]] → [[templateStatus.names[templateStatus.next.Target-1]]]</span>
+                                </p>
+                                <a-tabs v-model="templateTab">
+                                    <a-tab-pane v-for="(name,i) in plan.Names" :key="String(i)" :tab="(i?'模板二 · ':'模板一 · ')+name">
+                                        <a-input style="margin:12px 0;max-width:320px" placeholder="模板名称" v-model="plan.Names[i]"></a-input>
+                                        <a-textarea :rows="16" style="font-family:monospace" v-model="templateText"></a-textarea>
+                                    </a-tab-pane>
+                                </a-tabs>
+                                <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">
+                                    <a-button @click="checkTemplate">检查配置</a-button>
+                                    <a-popconfirm title="覆盖另一组模板内容？保存配置后生效。" @confirm="copyTemplate"><a-button>复制到模板[[templateTab==='0'?'二':'一']]</a-button></a-popconfirm>
+                                    <a-popconfirm title="启用已保存的模板，重启 Xray 会短暂中断连接。确定继续？" @confirm="activateTemplate"><a-button type="primary" :disabled="!saveBtnDisable">立即启用</a-button></a-popconfirm>
+                                </div>
+                                <p>编辑后请先保存配置。立即启用将保持到下一条计划执行。修改本机代理开关后请重启面板。</p>
+                                <a-divider></a-divider>
+                                <a-space><strong>计划任务</strong><a-switch v-model="plan.Enabled"></a-switch>
+                                    <a-button @click="editTask(-1)">添加计划任务</a-button></a-space>
+                                <p>按北京时间执行，关闭后仅手动切换。保存计划后，从下一次执行时间开始切换，面板启动时按最近一条计划恢复。</p>
+                                <div v-for="(t,i) in plan.Tasks" :key="i" style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:10px 0;border-bottom:1px solid #eee">
+                                    <a-switch v-model="t.Enabled"></a-switch><strong>[[t.Time]]</strong>
+                                    <span>[[dayLabel(t.Days)]]</span><span>→ [[plan.Names[t.Target-1]]]</span>
+                                    <a @click="editTask(i)">编辑</a><a-popconfirm title="删除该任务？" @confirm="plan.Tasks.splice(i,1)"><a>删除</a></a-popconfirm>
+                                </div>
+                                <a-modal title="计划任务（北京时间）" :visible="!!taskDraft" @cancel="taskDraft=null" @ok="commitTask" ok-text="确定" cancel-text="取消">
+                                    <a-form v-if="taskDraft" layout="vertical">
+                                        <a-form-item label="执行时间"><input type="time" v-model="taskDraft.Time"></a-form-item>
+                                        <a-form-item label="重复周期">
+                                            <a-radio-group v-model="dayMode" @change="chooseDays">
+                                                <a-radio v-for="(label,k) in ['每天','工作日','周末','自定义']" :key="k" :value="k">[[label]]</a-radio>
+                                            </a-radio-group>
+                                            <a-checkbox-group v-if="dayMode===3" v-model="taskDraft.Days" :options="dayOptions"></a-checkbox-group>
+                                        </a-form-item>
+                                        <a-form-item label="切换目标"><a-radio-group v-model="taskDraft.Target"><a-radio v-for="(n,k) in plan.Names" :key="k" :value="k+1">[[n]]</a-radio></a-radio-group></a-form-item>
+                                        <a-form-item label="启用任务"><a-switch v-model="taskDraft.Enabled"></a-switch></a-form-item>
+                                    </a-form>
+                                </a-modal>
+                                <a-divider></a-divider>
+                                <h3>切换记录（最近 100 条） <a-button size="small" @click="loadTemplateStatus">刷新</a-button></h3>
+                                <div style="max-height:300px;overflow:auto">
+                                    <p v-if="!templateStatus.logs || !templateStatus.logs.length">暂无切换记录</p>
+                                    <p v-for="(row,i) in templateStatus.logs" :key="i" style="overflow-wrap:anywhere">[[planTime(row.At)]] · [[row.Source]] · [[row.From]] → [[row.To]]
+                                        <span :style="{color:row.Failed?'#cf1322':'#237804'}">[[row.Result]]</span></p>
+                                </div>
+                            </section>
                         </a-tab-pane>
 
                         {{if eq .role "manager"}}
@@ -215,7 +260,7 @@
                         
                         <a-tab-pane key="5" tab="其他设置">
                             <a-list item-layout="horizontal" style="background: white">
-                                <setting-list-item type="text" title="时区" desc="定时任务按照该时区的时间运行，重启面板生效" v-model="allSetting.timeLocation"></setting-list-item>
+                                <setting-list-item type="text" title="时区" desc="重启面板生效，Xray 模板计划固定使用北京时间" v-model="allSetting.timeLocation"></setting-list-item>
                             </a-list>
                         </a-tab-pane>
                     </a-tabs>
@@ -312,6 +357,9 @@
             spinning: false,
             oldAllSetting: new AllSetting(),
             allSetting: new AllSetting(),
+            templateTab:'0', templateStatus:{}, taskDraft:null, taskIndex:-1, dayMode:0,
+            plan:{Names:['配置一','配置二'],Second:'',Enabled:false,Tasks:[]},
+            dayOptions:[1,2,3,4,5,6,0].map(value=>({value,label:'周'+'日一二三四五六'[value]})),
             saveBtnDisable: true,
             user: { oldUsername: 'admin', newUsername: 'admin', oldPassword: '', newPassword: '' },
             connInfo: null,
@@ -351,6 +399,10 @@
             ],
         },
         computed: {
+            templateText:{
+                get(){return this.templateTab==='0'?this.allSetting.xrayTemplateConfig:this.plan.Second},
+                set(value){if(this.templateTab==='0')this.allSetting.xrayTemplateConfig=value;else this.plan.Second=value}
+            },
             clientServerAddress() { return (this.clientSettings.publicUrl||this.clientDefaultAddress).replace(/\/+$/,'')+'/'; },
             filteredAnnouncements() {
                 const keyword = (this.announcementKeyword || '').trim().toLowerCase();
@@ -363,6 +415,42 @@
             },
         },
         methods: {
+            planTime(sec){return new Date(sec*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})},
+            dayLabel(days){
+                const key=days.slice().sort().join('');
+                return ({'0123456':'每天','12345':'工作日','06':'周末'})[key]||days.map(d=>'周'+'日一二三四五六'[d]).join('、');
+            },
+            editTask(i){
+                this.taskIndex=i;
+                this.taskDraft=i<0?{Time:'08:00',Days:[1,2,3,4,5,6,0],Target:1,Enabled:true}:JSON.parse(JSON.stringify(this.plan.Tasks[i]));
+                const mode=['每天','工作日','周末'].indexOf(this.dayLabel(this.taskDraft.Days));
+                this.dayMode=mode<0?3:mode;
+            },
+            chooseDays(e){
+                const days=[[1,2,3,4,5,6,0],[1,2,3,4,5],[6,0]][e.target.value];
+                if(days)this.taskDraft.Days=days;
+            },
+            commitTask(){
+                const t=this.taskDraft;
+                if(!t.Time||!t.Days.length)return this.$message.error('请选择时间和星期');
+                if(t.Enabled&&this.plan.Tasks.some((v,i)=>i!==this.taskIndex&&v.Enabled&&v.Time===t.Time&&v.Days.some(d=>t.Days.includes(d))))return this.$message.error('该时间已有任务');
+                if(this.taskIndex<0)this.plan.Tasks.push(t);else this.plan.Tasks.splice(this.taskIndex,1,t);
+                this.taskDraft=null;
+            },
+            copyTemplate(){if(this.templateTab==='0')this.plan.Second=this.templateText;else this.allSetting.xrayTemplateConfig=this.templateText},
+            async loadTemplateStatus(){
+                const m=await HttpUtil.post('/xui/setting/templateStatus');
+                if(m.success)this.templateStatus=m.obj;
+            },
+            async checkTemplate(){
+                this.loading(true);
+                try{await HttpUtil.post('/xui/setting/templateCheck',{raw:this.templateText,proxy:this.allSetting.localProxyEnable})}finally{this.loading(false)}
+            },
+            async activateTemplate(){
+                if(!this.oldAllSetting.equals(this.allSetting)||JSON.stringify(this.plan)!==this.allSetting.xrayPlan)return this.$message.error('请先保存配置');
+                this.loading(true);
+                try{await HttpUtil.post('/xui/setting/templateSwitch',{target:Number(this.templateTab)+1});await this.loadTemplateStatus()}finally{this.loading(false)}
+            },
             async loadClientGuide() {
                 this.clientGuideLoading=true;
                 try {this.clientGuide={html:'',updatedAt:0,...(await this.clientAdminRequest('guide')).obj};}
@@ -524,8 +612,12 @@
                 const msg = await HttpUtil.post("/xui/setting/all");
                 this.loading(false);
                 if (msg.success) {
+                    this.plan=Object.assign({Names:['配置一','配置二'],Second:msg.obj.xrayTemplateConfig,Enabled:false,Tasks:[]},JSON.parse(msg.obj.xrayPlan||'{}'));
+                    if(!this.plan.Tasks)this.plan.Tasks=[];
+                    msg.obj.xrayPlan=JSON.stringify(this.plan);
                     this.oldAllSetting = new AllSetting(msg.obj);
                     this.allSetting = new AllSetting(msg.obj);
+                    await this.loadTemplateStatus();
                     this.saveBtnDisable = true;
                 }
             },
@@ -551,6 +643,7 @@
             },
             async updateAllSetting() {
                 this.loading(true);
+                this.allSetting.xrayPlan=JSON.stringify(this.plan);
                 const msg = await HttpUtil.post("/xui/setting/update", this.allSetting);
                 this.loading(false);
                 if (msg.success) {
@@ -601,9 +694,11 @@
                 callbackURL.searchParams.delete('github');history.replaceState(null,'',callbackURL.href);
             }
             {{end}}
+            let ticks=0;
             while (true) {
                 await PromiseUtil.sleep(1000);
-                this.saveBtnDisable = this.oldAllSetting.equals(this.allSetting);
+                this.saveBtnDisable = this.oldAllSetting.equals(this.allSetting) && JSON.stringify(this.plan)===this.allSetting.xrayPlan;
+                if(++ticks%30===0&&!document.hidden)await this.loadTemplateStatus();
             }
         },
     });

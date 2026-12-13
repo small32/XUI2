@@ -84,16 +84,22 @@ func (s *XrayService) GetXrayVersion() string {
 }
 
 func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
-	templateConfig, err := s.settingService.GetXrayConfigTemplate()
-	if err != nil {
-		return nil, err
-	}
-
 	settings, err := s.settingService.GetAllSetting()
 	if err != nil {
 		return nil, err
 	}
-	templateConfig, err = xray.BuildLocalProxyTemplate(templateConfig, settings.LocalProxyEnable)
+	plan, err := parsePlan(settings)
+	if err != nil {
+		return nil, err
+	}
+	state, err := readSwitchState()
+	if err != nil {
+		return nil, err
+	}
+	return s.buildTemplate(plan.config(settings, state.Active), settings.LocalProxyEnable)
+}
+func (s *XrayService) buildTemplate(raw string, proxy bool) (*xray.Config, error) {
+	templateConfig, err := xray.BuildLocalProxyTemplate(raw, proxy)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +152,9 @@ func (s *XrayService) GetXrayTrafficSnapshot() ([]*xray.Traffic, uint64, error) 
 }
 
 func (s *XrayService) RestartXray(isForce bool) error {
+	// Serialize the entire read/build/reload with template checks and switches.
+	planMu.Lock()
+	defer planMu.Unlock()
 	lock.Lock()
 	defer lock.Unlock()
 	logger.Debug("restart xray, force:", isForce)
@@ -160,7 +169,12 @@ func (s *XrayService) RestartXray(isForce bool) error {
 			logger.Debug("not need to restart xray")
 			return nil
 		}
-		p.Stop()
+		if err := checkTemplate(xrayConfig); err != nil {
+			return err
+		}
+		if err := stopForTemplateLocked(); err != nil {
+			return err
+		}
 	}
 
 	p = xray.NewProcess(xrayConfig)

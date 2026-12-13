@@ -198,6 +198,7 @@ class AllSetting {
         this.webKeyFile = "";
         this.webBasePath = "/";
         this.xrayTemplateConfig = "";
+        this.xrayPlan = "";
 		this.localProxyEnable = false;
         this.restrictedLoginEnable = false;
         this.localSettingEnable = false;

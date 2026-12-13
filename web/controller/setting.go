@@ -7,6 +7,7 @@ import (
 	"xui/config"
 	"xui/database/model"
 	"xui/web/entity"
+	"xui/web/job"
 	"xui/web/service"
 	"xui/web/session"
 )
@@ -34,6 +35,31 @@ func (a *SettingController) initRouter(g *gin.RouterGroup) {
 	g = g.Group("/setting")
 
 	g.POST("/all", a.getAllSetting)
+	g.POST("/templateStatus", func(c *gin.Context) {
+		status, err := new(service.XrayService).TemplateStatus()
+		jsonObj(c, status, err)
+	})
+	g.POST("/templateCheck", func(c *gin.Context) {
+		var req struct {
+			Raw   string `form:"raw"`
+			Proxy bool   `form:"proxy"`
+		}
+		err := c.ShouldBind(&req)
+		if err == nil {
+			err = new(service.XrayService).CheckTemplate(req.Raw, req.Proxy)
+		}
+		jsonMsg(c, "检查模板", err)
+	})
+	g.POST("/templateSwitch", func(c *gin.Context) {
+		var req struct {
+			Target int `form:"target" binding:"required"`
+		}
+		err := c.ShouldBind(&req)
+		if err == nil {
+			err = new(service.XrayService).SwitchTemplate(req.Target, false, job.PanelTraffic.Run)
+		}
+		jsonMsg(c, "切换模板", err)
+	})
 	g.POST("/update", a.updateSetting)
 	g.POST("/updateUser", a.updateUser)
 	g.POST("/restartPanel", a.restartPanel)

@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"gorm.io/gorm"
 	"net"
 	"os"
 	"path/filepath"
@@ -51,6 +53,7 @@ func SetActivePanelCertificate(der []byte) {
 var defaultValueMap = map[string]string{
 	"serverName":            "主服务器",
 	"xrayTemplateConfig":    xrayTemplateConfig,
+	"xrayPlan":              "",
 	"webListen":             "",
 	"webPort":               "54321",
 	"webCertFile":           "",
@@ -155,9 +158,11 @@ func (s *SettingService) GetAllSetting() (*entity.AllSetting, error) {
 }
 
 func (s *SettingService) ResetSettings() error {
+	planMu.Lock()
+	defer planMu.Unlock()
 	// 只删界面上的设置项。管理者确认月份、GitHub App 私钥、使用说明等内部键
 	// 与"恢复默认"无关，一起删会导致当月不再月度清零、私钥丢失。
-	keys := make([]string, 0, len(defaultValueMap))
+	keys := []string{stateKey}
 	for key := range defaultValueMap {
 		keys = append(keys, key)
 	}
@@ -239,7 +244,19 @@ func (s *SettingService) setInt(key string, value int) error {
 }
 
 func (s *SettingService) GetXrayConfigTemplate() (string, error) {
-	return s.getString("xrayTemplateConfig")
+	settings, err := s.GetAllSetting()
+	if err != nil {
+		return "", err
+	}
+	plan, err := parsePlan(settings)
+	if err != nil {
+		return "", err
+	}
+	state, err := readSwitchState()
+	if err != nil {
+		return "", err
+	}
+	return plan.config(settings, state.Active), nil
 }
 
 func (s *SettingService) GetListen() (string, error) {
@@ -462,6 +479,35 @@ func (s *SettingService) GetTimeLocation() (*time.Location, error) {
 }
 
 func (s *SettingService) UpdateAllSetting(allSetting *entity.AllSetting) error {
+	planMu.Lock()
+	defer planMu.Unlock()
+	saved, err := s.getString("xrayPlan")
+	if err != nil {
+		return err
+	}
+	if allSetting.XrayPlan == "" {
+		allSetting.XrayPlan = saved
+	}
+	plan, err := parsePlan(allSetting)
+	if err != nil {
+		return err
+	}
+	var watermark []byte
+	if saved != allSetting.XrayPlan {
+		state, err := readSwitchState()
+		if err != nil {
+			return err
+		}
+		prev, _ := plan.window(time.Now())
+		if prev.At != state.Last {
+			state.Manual = false
+		}
+		state.Last = prev.At
+		watermark, err = json.Marshal(state)
+		if err != nil {
+			return err
+		}
+	}
 	if err := allSetting.CheckValid(); err != nil {
 		return err
 	}
@@ -478,17 +524,20 @@ func (s *SettingService) UpdateAllSetting(allSetting *entity.AllSetting) error {
 	v := reflect.ValueOf(allSetting).Elem()
 	t := reflect.TypeOf(allSetting).Elem()
 	fields := reflect_util.GetFields(t)
-	errs := make([]error, 0)
-	for _, field := range fields {
-		key := field.Tag.Get("json")
-		fieldV := v.FieldByName(field.Name)
-		value := fmt.Sprint(fieldV.Interface())
-		err := s.saveSetting(key, value)
-		if err != nil {
-			errs = append(errs, err)
+	return database.GetDB().Transaction(func(tx *gorm.DB) error {
+		if watermark != nil {
+			if err := setValue(tx, stateKey, string(watermark)); err != nil {
+				return err
+			}
 		}
-	}
-	return common.Combine(errs...)
+		for _, field := range fields {
+			key := field.Tag.Get("json")
+			if err := setValue(tx, key, fmt.Sprint(v.FieldByName(field.Name).Interface())); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // IsLocalSettingEnabled controls local inbound editing on agents.

@@ -34,6 +34,7 @@ type AllSetting struct {
 	WebKeyFile         string `json:"webKeyFile" form:"webKeyFile"`
 	WebBasePath        string `json:"webBasePath" form:"webBasePath"`
 	XrayTemplateConfig string `json:"xrayTemplateConfig" form:"xrayTemplateConfig"`
+	XrayPlan           string `json:"xrayPlan" form:"xrayPlan"`
 	LocalProxyEnable   bool   `json:"localProxyEnable" form:"localProxyEnable"`
 
 	// LocalSettingEnable 允许被控端管理员编辑本地入站设置，默认关闭。

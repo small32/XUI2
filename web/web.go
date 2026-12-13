@@ -346,6 +346,19 @@ func (s *Server) initI18n(engine *gin.Engine) error {
 }
 
 func (s *Server) startTask() {
+	if config.Role() == "agent" {
+		if err := service.MaybeAgentMonthlyReset(); err != nil {
+			logger.Warning("被控端月度流量留档失败: ", err)
+		}
+	}
+	if err := s.xrayService.SwitchTemplate(0, true, nil); err != nil {
+		logger.Warning("恢复模板失败: ", err)
+	}
+	s.cron.AddFunc("0 * * * * *", func() {
+		if err := s.xrayService.SwitchTemplate(0, false, job.PanelTraffic.Run); err != nil {
+			logger.Warning("定时切换失败: ", err)
+		}
+	})
 	if config.Role() == "manager" {
 		settings, err := s.settingService.GetAllSetting()
 		if err != nil {
@@ -353,8 +366,10 @@ func (s *Server) startTask() {
 			return
 		}
 		if settings.LocalProxyEnable {
-			if err := s.xrayService.RestartXray(true); err != nil {
-				logger.Warning("启动本机上级代理失败: ", err)
+			if !s.xrayService.IsXrayRunning() {
+				if err := s.xrayService.RestartXray(true); err != nil {
+					logger.Warning("启动本机上级代理失败: ", err)
+				}
 			}
 			s.cron.AddJob("@every 30s", job.NewCheckXrayRunningJob())
 			s.cron.AddFunc("@every 30s", func() {
@@ -381,12 +396,10 @@ func (s *Server) startTask() {
 		go refreshClientRelease()
 		return
 	}
-	if err := service.MaybeAgentMonthlyReset(); err != nil {
-		logger.Warning("被控端月度流量留档失败: ", err)
-	}
-	err := s.xrayService.RestartXray(true)
-	if err != nil {
-		logger.Warning("start xray failed:", err)
+	if !s.xrayService.IsXrayRunning() {
+		if err := s.xrayService.RestartXray(true); err != nil {
+			logger.Warning("start xray failed:", err)
+		}
 	}
 	// 每 30 秒检查一次 xray 是否在运行
 	s.cron.AddJob("@every 30s", job.NewCheckXrayRunningJob())
@@ -394,7 +407,7 @@ func (s *Server) startTask() {
 	// 每 10 秒统计一次流量。同步注册，避免此前延迟 goroutine 在
 	// SIGHUP 重启后向已停止/新实例的 cron 迟到注册造成竞态。
 	// xray 尚未就绪时 GetTraffic 内部会报错并记 Warning，下一轮自动重试。
-	s.cron.AddJob("@every 10s", job.NewXrayTrafficJob())
+	s.cron.AddJob("@every 10s", job.PanelTraffic)
 
 	// 每 30 秒检查一次 inbound 流量超出和到期的情况
 	s.cron.AddJob("@every 30s", job.NewCheckInboundJob())

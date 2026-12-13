@@ -22,6 +22,8 @@ type XrayTrafficJob struct {
 	hasGeneration bool
 }
 
+var PanelTraffic = NewXrayTrafficJob()
+
 func NewXrayTrafficJob() *XrayTrafficJob {
 	return &XrayTrafficJob{
 		baseline: make(map[string]xray.Traffic),
@@ -29,13 +31,13 @@ func NewXrayTrafficJob() *XrayTrafficJob {
 }
 
 func (j *XrayTrafficJob) Run() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	if !j.xrayService.IsXrayRunning() {
-		j.mu.Lock()
 		// A stopped/restarted Xray has a fresh stats counter. Do not subtract
 		// the new process counters from the previous process baseline.
 		j.baseline = make(map[string]xray.Traffic)
 		j.hasGeneration = false
-		j.mu.Unlock()
 		return
 	}
 	cur, generation, err := j.xrayService.GetXrayTrafficSnapshot()
@@ -43,9 +45,6 @@ func (j *XrayTrafficJob) Run() {
 		logger.Warning("get xray traffic failed:", err)
 		return
 	}
-
-	j.mu.Lock()
-	defer j.mu.Unlock()
 
 	deltas, newBaseline := trafficDeltasForGeneration(generation, j.generation, j.hasGeneration, cur, j.baseline)
 	if !j.hasGeneration || generation != j.generation {

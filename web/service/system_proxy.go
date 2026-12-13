@@ -75,20 +75,8 @@ func ApplySystemProxy(enabled bool) error {
 		}
 	}
 	if enabled {
-		for _, port := range []int{xray.LocalHTTPPort, xray.LocalSOCKSPort} {
-			var err error
-			for attempt := 0; attempt < 20; attempt++ {
-				var c net.Conn
-				c, err = net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 200*time.Millisecond)
-				if err == nil {
-					c.Close()
-					break
-				}
-				time.Sleep(100 * time.Millisecond)
-			}
-			if err != nil {
-				return fmt.Errorf("本机代理端口 %d 未启动: %w", port, err)
-			}
+		if err := waitLocalProxy(); err != nil {
+			return err
 		}
 	}
 	if err := writeSystemProxyFiles("/", enabled); err != nil {
@@ -99,6 +87,25 @@ func ApplySystemProxy(enabled bool) error {
 		cmd := exec.Command("systemctl", "daemon-reload")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("更新证书续期代理环境失败: %s: %w", out, err)
+		}
+	}
+	return nil
+}
+
+func waitLocalProxy() error {
+	for _, port := range []int{xray.LocalHTTPPort, xray.LocalSOCKSPort} {
+		var err error
+		for attempt := 0; attempt < 20; attempt++ {
+			var c net.Conn
+			c, err = net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 200*time.Millisecond)
+			if err == nil {
+				c.Close()
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if err != nil {
+			return fmt.Errorf("本机代理端口 %d 未启动: %w", port, err)
 		}
 	}
 	return nil
