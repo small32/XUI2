@@ -149,8 +149,8 @@
                             <section style="background:white;padding:0 20px 24px">
                                 <h3>Xray 配置模板</h3>
                                 <p v-if="templateStatus.names">[[templateStatus.pending?'已保存，待应用':templateStatus.running?'当前运行':'当前选择（Xray 未运行）']]
-                                    <a-tag :color="templateStatus.pending?'orange':templateStatus.running?'green':'default'">[[templateStatus.names[templateStatus.active-1]]]</a-tag>
-                                    <span v-if="templateStatus.next.At">下次执行（北京时间） [[planTime(templateStatus.next.At)]] → [[templateStatus.names[templateStatus.next.Target-1]]]</span>
+                                    <a-tag :color="templateStatus.pending?'orange':templateStatus.running?'green':'default'">[[ templateStatus.names[templateStatus.active-1] ]]</a-tag>
+                                    <span v-if="templateStatus.next.At">下次执行（北京时间） [[planTime(templateStatus.next.At)]] → [[ templateStatus.names[templateStatus.next.Target-1] ]]</span>
                                 </p>
                                 <a-tabs v-model="templateTab">
                                     <a-tab-pane v-for="(name,i) in plan.Names" :key="String(i)" :tab="(i?'模板二 · ':'模板一 · ')+name">
@@ -170,7 +170,7 @@
                                 <p>按北京时间执行，关闭后仅手动切换。保存计划后，从下一次执行时间开始切换，面板启动时按最近一条计划恢复。</p>
                                 <div v-for="(t,i) in plan.Tasks" :key="i" style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:10px 0;border-bottom:1px solid #eee">
                                     <a-switch v-model="t.Enabled"></a-switch><strong>[[t.Time]]</strong>
-                                    <span>[[dayLabel(t.Days)]]</span><span>→ [[plan.Names[t.Target-1]]]</span>
+                                    <span>[[dayLabel(t.Days)]]</span><span>→ [[ plan.Names[t.Target-1] ]]</span>
                                     <a @click="editTask(i)">编辑</a><a-popconfirm title="删除该任务？" @confirm="plan.Tasks.splice(i,1)"><a>删除</a></a-popconfirm>
                                 </div>
                                 <a-modal title="计划任务（北京时间）" :visible="!!taskDraft" @cancel="taskDraft=null" @ok="commitTask" ok-text="确定" cancel-text="取消">

@@ -98,3 +98,14 @@ func mergeData(a gin.H, b gin.H) gin.H {
 	}
 	return a
 }
+
+// Vue uses ]] as its closing delimiter. An array index immediately followed
+// by that delimiter truncates the expression and breaks the entire render.
+func TestSettingTemplateInterpolation(t *testing.T) {
+	for _, role := range []string{"manager", "agent"} {
+		page := renderTpl(t, "setting.html", gin.H{"role": role, "base_path": "/", "request_uri": "/xui/setting", "cur_ver": "0.6.0", "title": "设置"})
+		if !strings.Contains(page, "Xray 配置模板") || strings.Contains(page, "]]]") {
+			t.Fatalf("%s: missing template editor or ambiguous Vue delimiter", role)
+		}
+	}
+}
