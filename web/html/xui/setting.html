@@ -148,12 +148,32 @@
                             </a-form>
                             <section style="background:white;padding:0 20px 24px">
                                 <h3>Xray 配置模板</h3>
-                                <p v-if="templateStatus.names">[[templateStatus.pending?'已保存，待应用':templateStatus.running?'当前运行':'当前选择（Xray 未运行）']]
-                                    <a-tag :color="templateStatus.pending?'orange':templateStatus.running?'green':'default'">[[ templateStatus.names[templateStatus.active-1] ]]</a-tag>
-                                    <span v-if="templateStatus.next.At">下次执行（北京时间） [[planTime(templateStatus.next.At)]] → [[ templateStatus.names[templateStatus.next.Target-1] ]]</span>
-                                </p>
+                                <div style="padding:14px 16px;border:1px solid #e8e8e8;border-radius:6px;margin-bottom:16px">
+                                    <a-button size="small" style="float:right" @click="loadTemplateStatus">刷新</a-button>
+                                    <template v-if="templateStatus.names">
+                                        <p>
+                                            <strong>[[templateStatus.running?'当前运行':'当前选择']]</strong>
+                                            <a-tag :color="templateStatus.running?'green':'default'">[[configLabel(templateStatus.active,templateStatus.names)]]</a-tag>
+                                            <span v-if="!templateStatus.running">Xray 未运行</span>
+                                            <a-tag v-else-if="templateStatus.pending" color="orange">已保存的更改待应用</a-tag>
+                                        </p>
+                                        <strong>已保存的配置切换计划</strong>
+                                        <a-tag :color="templateStatus.enabled?'blue':'default'">[[templateStatus.enabled?'已开启':'已关闭']]</a-tag>
+                                        <span>北京时间</span>
+                                        <div v-if="!templateStatus.tasks.length" style="margin-top:10px">尚未设置配置切换任务</div>
+                                        <div v-for="(task,index) in templateStatus.tasks" :key="'saved-'+index" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #eee">
+                                            <strong>[[task.Time]]</strong><span>[[dayLabel(task.Days)]]</span>
+                                            <span>→ [[configLabel(task.Target,templateStatus.names)]]</span>
+                                            <a-tag v-if="templateStatus.running && task.Target===templateStatus.active" color="green">已启用</a-tag>
+                                            <a-tag v-else>未启用</a-tag>
+                                            <span v-if="!task.Enabled" style="color:#888">任务已停用</span>
+                                        </div>
+                                        <div v-if="templateStatus.next.At" style="margin-top:10px">下次执行 [[planTime(templateStatus.next.At)]] → [[configLabel(templateStatus.next.Target,templateStatus.names)]]</div>
+                                    </template>
+                                    <span v-else>[[statusError?'无法读取配置状态，请刷新':'正在读取配置状态…']]</span>
+                                </div>
                                 <a-tabs v-model="templateTab">
-                                    <a-tab-pane v-for="(name,i) in plan.Names" :key="String(i)" :tab="(i?'模板二 · ':'模板一 · ')+name">
+                                    <a-tab-pane v-for="(name,i) in plan.Names" :key="String(i)" :tab="configLabel(i+1,plan.Names)">
                                         <a-input style="margin:12px 0;max-width:320px" placeholder="模板名称" v-model="plan.Names[i]"></a-input>
                                         <a-textarea :rows="16" style="font-family:monospace" v-model="templateText"></a-textarea>
                                     </a-tab-pane>
@@ -161,16 +181,16 @@
                                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">
                                     <a-button @click="checkTemplate">检查配置</a-button>
                                     <a-popconfirm title="覆盖另一组模板内容？保存配置后生效。" @confirm="copyTemplate"><a-button>复制到模板[[templateTab==='0'?'二':'一']]</a-button></a-popconfirm>
-                                    <a-popconfirm title="启用已保存的模板，重启 Xray 会短暂中断连接。确定继续？" @confirm="activateTemplate"><a-button type="primary" :disabled="!saveBtnDisable">立即启用</a-button></a-popconfirm>
+                                    <a-popconfirm :disabled="activationDisabled" title="启用已保存的模板，重启 Xray 会短暂中断连接。确定继续？" @confirm="activateTemplate"><a-button type="primary" :disabled="activationDisabled">立即启用</a-button></a-popconfirm>
                                 </div>
                                 <p>编辑后请先保存配置。立即启用将保持到下一条计划执行。修改本机代理开关后请重启面板。</p>
                                 <a-divider></a-divider>
-                                <a-space><strong>计划任务</strong><a-switch v-model="plan.Enabled"></a-switch>
+                                <a-space><strong>编辑配置切换计划</strong><a-switch v-model="plan.Enabled"></a-switch>
                                     <a-button @click="editTask(-1)">添加计划任务</a-button></a-space>
                                 <p>按北京时间执行，关闭后仅手动切换。保存计划后，从下一次执行时间开始切换，面板启动时按最近一条计划恢复。</p>
                                 <div v-for="(t,i) in plan.Tasks" :key="i" style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:10px 0;border-bottom:1px solid #eee">
                                     <a-switch v-model="t.Enabled"></a-switch><strong>[[t.Time]]</strong>
-                                    <span>[[dayLabel(t.Days)]]</span><span>→ [[ plan.Names[t.Target-1] ]]</span>
+                                    <span>[[dayLabel(t.Days)]]</span><span>→ [[configLabel(t.Target,plan.Names)]]</span>
                                     <a @click="editTask(i)">编辑</a><a-popconfirm title="删除该任务？" @confirm="plan.Tasks.splice(i,1)"><a>删除</a></a-popconfirm>
                                 </div>
                                 <a-modal title="计划任务（北京时间）" :visible="!!taskDraft" @cancel="taskDraft=null" @ok="commitTask" ok-text="确定" cancel-text="取消">
@@ -182,7 +202,7 @@
                                             </a-radio-group>
                                             <a-checkbox-group v-if="dayMode===3" v-model="taskDraft.Days" :options="dayOptions"></a-checkbox-group>
                                         </a-form-item>
-                                        <a-form-item label="切换目标"><a-radio-group v-model="taskDraft.Target"><a-radio v-for="(n,k) in plan.Names" :key="k" :value="k+1">[[n]]</a-radio></a-radio-group></a-form-item>
+                                        <a-form-item label="切换目标"><a-radio-group v-model="taskDraft.Target"><a-radio v-for="(n,k) in plan.Names" :key="k" :value="k+1">[[configLabel(k+1,plan.Names)]]</a-radio></a-radio-group></a-form-item>
                                         <a-form-item label="启用任务"><a-switch v-model="taskDraft.Enabled"></a-switch></a-form-item>
                                     </a-form>
                                 </a-modal>
@@ -357,7 +377,7 @@
             spinning: false,
             oldAllSetting: new AllSetting(),
             allSetting: new AllSetting(),
-            templateTab:'0', templateStatus:{}, taskDraft:null, taskIndex:-1, dayMode:0,
+            templateTab:'0', templateStatus:{}, statusError:false, taskDraft:null, taskIndex:-1, dayMode:0,
             plan:{Names:['配置一','配置二'],Second:'',Enabled:false,Tasks:[]},
             dayOptions:[1,2,3,4,5,6,0].map(value=>({value,label:'周'+'日一二三四五六'[value]})),
             saveBtnDisable: true,
@@ -399,6 +419,11 @@
             ],
         },
         computed: {
+            activationDisabled(){
+                const {active,pending}=this.templateStatus;
+                return this.spinning || !this.saveBtnDisable || !active ||
+                    (Number(this.templateTab)+1===active && !pending);
+            },
             templateText:{
                 get(){return this.templateTab==='0'?this.allSetting.xrayTemplateConfig:this.plan.Second},
                 set(value){if(this.templateTab==='0')this.allSetting.xrayTemplateConfig=value;else this.plan.Second=value}
@@ -415,6 +440,10 @@
             },
         },
         methods: {
+            configLabel(id,names){
+                const name=names[id-1];
+                return '配置 '+id+(name&&name!==['配置一','配置二'][id-1]?' · '+name:'');
+            },
             planTime(sec){return new Date(sec*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})},
             dayLabel(days){
                 const key=days.slice().sort().join('');
@@ -440,13 +469,15 @@
             copyTemplate(){if(this.templateTab==='0')this.plan.Second=this.templateText;else this.allSetting.xrayTemplateConfig=this.templateText},
             async loadTemplateStatus(){
                 const m=await HttpUtil.post('/xui/setting/templateStatus');
-                if(m.success)this.templateStatus=m.obj;
+                this.statusError=!m.success||!m.obj;
+                this.templateStatus=this.statusError?{}:m.obj;
             },
             async checkTemplate(){
                 this.loading(true);
                 try{await HttpUtil.post('/xui/setting/templateCheck',{raw:this.templateText,proxy:this.allSetting.localProxyEnable})}finally{this.loading(false)}
             },
             async activateTemplate(){
+                if(this.activationDisabled)return;
                 if(!this.oldAllSetting.equals(this.allSetting)||JSON.stringify(this.plan)!==this.allSetting.xrayPlan)return this.$message.error('请先保存配置');
                 this.loading(true);
                 try{await HttpUtil.post('/xui/setting/templateSwitch',{target:Number(this.templateTab)+1});await this.loadTemplateStatus()}finally{this.loading(false)}
@@ -618,6 +649,10 @@
                     this.oldAllSetting = new AllSetting(msg.obj);
                     this.allSetting = new AllSetting(msg.obj);
                     await this.loadTemplateStatus();
+                    if(this.templateStatus.active&&!this.initialTemplateSelected){
+                        this.templateTab=String(this.templateStatus.active-1);
+                        this.initialTemplateSelected=true;
+                    }
                     this.saveBtnDisable = true;
                 }
             },

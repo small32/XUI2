@@ -170,7 +170,14 @@ func (s *XrayService) TemplateStatus() (interface{}, error) {
 		pending = e != nil || !isXrayRunningLocked() || !p.GetConfig().Equals(desired)
 		lock.RUnlock()
 	}
-	return map[string]interface{}{"active": st.Active, "running": running, "pending": pending, "next": next, "logs": st.Logs, "names": plan.Names}, nil
+	if plan.Tasks == nil {
+		plan.Tasks = []templateTask{}
+	}
+	return map[string]interface{}{
+		"active": st.Active, "running": running, "pending": pending,
+		"next": next, "logs": st.Logs, "names": plan.Names,
+		"enabled": plan.Enabled, "tasks": plan.Tasks,
+	}, nil
 }
 func checkTemplate(c *xray.Config) error {
 	f, err := os.CreateTemp("bin", "template-*.json")

@@ -123,3 +123,29 @@ func TestTemplateSettingsAtomicAndReset(t *testing.T) {
 		t.Fatal(st, err)
 	}
 }
+
+func TestTemplateStatusSavedSchedule(t *testing.T) {
+	clientTestDB(t)
+	ss := new(SettingService)
+	cfg, err := ss.GetAllSetting()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.XrayPlan = `{"Names":["Day","Night"],"Second":"{}","Enabled":true,"Tasks":[{"Time":"08:00","Days":[1],"Target":1,"Enabled":true},{"Time":"18:00","Days":[2],"Target":2,"Enabled":false}]}`
+	if err := ss.UpdateAllSetting(cfg); err != nil {
+		t.Fatal(err)
+	}
+	svc := new(XrayService)
+	if err := svc.SwitchTemplate(2, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	status, err := svc.TemplateStatus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := status.(map[string]interface{})
+	tasks := data["tasks"].([]templateTask)
+	if data["active"] != 2 || data["enabled"] != true || data["running"] != false || len(tasks) != 2 || tasks[1].Enabled || tasks[1].Target != 2 || data["next"].(occurrence).Target != 1 {
+		t.Fatal(data)
+	}
+}
