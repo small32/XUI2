@@ -22,17 +22,11 @@ func getLinesNum(filename string) (int, error) {
 	for {
 		n, err := file.Read(buf)
 
-		var buffPosition int
-		for {
-			i := bytes.IndexByte(buf[buffPosition:], '\n')
-			if i < 0 || n == buffPosition {
-				break
-			}
-			buffPosition += i + 1
-			sum++
-		}
-
+		sum += bytes.Count(buf[:n], []byte{'\n'})
 		if err == io.EOF {
+			if sum > 0 {
+				sum--
+			} // /proc/net table header
 			return sum, nil
 		} else if err != nil {
 			return sum, err
@@ -49,7 +43,10 @@ func GetTCPCount() (int, error) {
 	}
 	tcp6, err := getLinesNum(fmt.Sprintf("%v/net/tcp6", root))
 	if err != nil {
-		return tcp4 + tcp6, nil
+		if os.IsNotExist(err) {
+			return tcp4, nil
+		}
+		return tcp4, err
 	}
 
 	return tcp4 + tcp6, nil
@@ -64,7 +61,10 @@ func GetUDPCount() (int, error) {
 	}
 	udp6, err := getLinesNum(fmt.Sprintf("%v/net/udp6", root))
 	if err != nil {
-		return udp4 + udp6, nil
+		if os.IsNotExist(err) {
+			return udp4, nil
+		}
+		return udp4, err
 	}
 
 	return udp4 + udp6, nil

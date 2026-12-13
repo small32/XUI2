@@ -597,6 +597,7 @@ func (s *ServerManagementService) TrafficResetSnapshots(inboundID int) (*entity.
 		}
 	}
 	type snapshotKey struct{ month, account, node int }
+	missing := make(map[snapshotKey]bool)
 	usage := make(map[snapshotKey]int64)
 	labels := make(map[snapshotKey]string)
 	columnSet := make(map[string]bool)
@@ -616,6 +617,7 @@ func (s *ServerManagementService) TrafficResetSnapshots(inboundID int) (*entity.
 			}
 			label := fmt.Sprintf("%s (#%d)", name, snap.NodeID)
 			usage[key] = sumTraffic(usage[key], snap.Up, snap.Down)
+			missing[key] = snap.Missing
 			labels[key] = label
 			columnSet[label] = true
 		}
@@ -641,6 +643,10 @@ func (s *ServerManagementService) TrafficResetSnapshots(inboundID int) (*entity.
 			label := labels[key]
 			item.NodeUsed[label] = used
 			item.NodeUsedText[label] = FormatTrafficSize(used)
+			if missing[key] {
+				item.NodeUsedText[label] = "缺少月度快照"
+				item.UsedText = FormatTrafficSize(item.Used) + "（数据不完整）"
+			}
 		}
 		out = append(out, item)
 	}

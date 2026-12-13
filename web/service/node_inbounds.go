@@ -139,6 +139,7 @@ func (s *ServerManagementService) CopyNodeInbounds(request NodeInboundCopyReques
 // Copies are local inbounds. Managed identities cannot be cloned because the
 // manager's reconciliation would delete or replace them on its next heartbeat.
 func ImportNodeInbound(in model.Inbound, overwrite bool) error {
+	in.StreamSettings = NormalizeStream(in.StreamSettings)
 	if in.Port < 1 || in.Port > 65535 || in.Protocol == "" || !json.Valid([]byte(in.Settings)) || !json.Valid([]byte(in.StreamSettings)) || (in.Sniffing != "" && !json.Valid([]byte(in.Sniffing))) {
 		return errors.New("入站配置无效")
 	}

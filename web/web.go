@@ -311,7 +311,7 @@ func sessionOptions(secure bool) sessions.Options {
 func secureSessionCookies(c *gin.Context) {
 	// The same installation can serve HTTP or HTTPS. Mark session cookies
 	// Secure for TLS requests without breaking deliberate HTTP deployments.
-	sessions.Default(c).Options(sessionOptions(c.Request.TLS != nil))
+	sessions.Default(c).Options(sessionOptions(c.Request.TLS != nil || os.Getenv("XUI_SECURE_COOKIE") == "true"))
 	c.Next()
 }
 

@@ -8,6 +8,7 @@ import (
 	"xui/config"
 	"xui/database/model"
 	"xui/logger"
+	"xui/util/common"
 	"xui/web/entity"
 	"xui/web/global"
 	"xui/web/service"
@@ -323,6 +324,10 @@ func (a *InboundController) updateInbound(c *gin.Context) {
 	}
 	inbound.Id = id
 	if local {
+		if old.ManagerAccountID > 0 && old.Port != inbound.Port {
+			jsonMsg(c, "修改", common.NewError("受管账号端口请在管理端修改"))
+			return
+		}
 		inbound.UserId = old.UserId
 		inbound.ManagerAccountID = old.ManagerAccountID
 		inbound.ManagerRevision = old.ManagerRevision

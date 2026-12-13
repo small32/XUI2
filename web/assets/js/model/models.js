@@ -168,7 +168,10 @@ class DBInbound {
     }
 
     hasLink() {
-        if(this.nodeConfigs){const configs=JSON.parse(this.nodeConfigs);if(Object.values(configs).some(c=>[Protocols.VMESS,Protocols.VLESS,Protocols.TROJAN,Protocols.SHADOWSOCKS,Protocols.SOCKS,Protocols.HTTP].includes(c.protocol)))return true;}
+        if(this.nodeConfigs){
+            let configs;
+            try { configs=JSON.parse(this.nodeConfigs); } catch (_) { configs=null; }
+            if(configs && Object.values(configs).some(c=>c && [Protocols.VMESS,Protocols.VLESS,Protocols.TROJAN,Protocols.SHADOWSOCKS,Protocols.SOCKS,Protocols.HTTP].includes(c.protocol)))return true;}
         switch (this.protocol) {
             case Protocols.VMESS:
             case Protocols.VLESS:

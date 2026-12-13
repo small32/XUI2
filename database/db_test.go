@@ -220,3 +220,32 @@ func TestInitInboundFreshInstallDefaultsToCumulative(t *testing.T) {
 		t.Errorf("新建入站默认不应按月计费（勾选后才按月清零）: %+v", in)
 	}
 }
+
+func TestDuplicateSettingMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "migration.db")
+	old, e := gorm.Open(sqlite.Open(path), &gorm.Config{})
+	if e != nil {
+		t.Fatal(e)
+	}
+	closeGorm(t, old)
+	for _, stmt := range []string{"CREATE TABLE settings (id integer primary key autoincrement,key text,value text)", "INSERT INTO settings(key,value) VALUES ('secret','first'),('secret','second')"} {
+		if e := old.Exec(stmt).Error; e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := InitDB(path); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(CloseDB)
+	var row model.Setting
+	if e := db.First(&row, "key = ?", "secret").Error; e != nil || row.Value != "first" {
+		t.Fatal(row, e)
+	}
+	var backup string
+	if e := db.Raw("SELECT value FROM settings_duplicate_backup WHERE key='secret'").Scan(&backup).Error; e != nil || backup != "second" {
+		t.Fatal(backup, e)
+	}
+	if db.Create(&model.Setting{Key: "secret"}).Error == nil {
+		t.Fatal("missing unique constraint")
+	}
+}

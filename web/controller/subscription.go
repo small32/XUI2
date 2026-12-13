@@ -39,7 +39,7 @@ func (a *SubscriptionController) clash(c *gin.Context) {
 	}
 	data, err := a.subService.ClashConfig(inbound, c.Request.Host)
 	if err != nil {
-		c.String(http.StatusInternalServerError, err.Error())
+		c.String(http.StatusInternalServerError, "subscription generation failed")
 		return
 	}
 	// 订阅显示名用入站列表里的用户名（remark）。客户端优先读 filename*，

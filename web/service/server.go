@@ -3,6 +3,7 @@ package service
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/shirou/gopsutil/cpu"
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"xui/config"
 	"xui/logger"
@@ -244,11 +246,11 @@ func (s *ServerService) downloadXRay(version string) (string, error) {
 		return "", fmt.Errorf("下载 Xray %s 失败: HTTP %d", version, resp.StatusCode)
 	}
 
-	os.Remove(fileName)
-	file, err := os.Create(fileName)
+	file, err := os.CreateTemp("", "xui-xray-*.zip")
 	if err != nil {
 		return "", err
 	}
+	fileName = file.Name()
 	defer file.Close()
 
 	// 安装包有上限，且失败时不能留下半个文件，否则下次安装会用到损坏的包
@@ -267,20 +269,22 @@ func (s *ServerService) downloadXRay(version string) (string, error) {
 	return fileName, nil
 }
 
+var updateMu sync.Mutex
+
 func (s *ServerService) UpdateXray(version string) error {
+	updateMu.Lock()
+	defer updateMu.Unlock()
 	zipFileName, err := s.downloadXRay(version)
 	if err != nil {
 		return err
 	}
 
+	defer os.Remove(zipFileName)
 	zipFile, err := os.Open(zipFileName)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		zipFile.Close()
-		os.Remove(zipFileName)
-	}()
+	defer zipFile.Close()
 
 	stat, err := zipFile.Stat()
 	if err != nil {
@@ -306,23 +310,27 @@ func (s *ServerService) UpdateXray(version string) error {
 			return err
 		}
 	}
-	if output, checkErr := exec.Command(files[0].staged, "version").CombinedOutput(); checkErr != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if output, checkErr := exec.CommandContext(ctx, files[0].staged, "version").CombinedOutput(); checkErr != nil {
 		return fmt.Errorf("新 Xray 文件无法执行: %w: %s", checkErr, strings.TrimSpace(string(output)))
 	}
 
+	planMu.Lock()
+	defer planMu.Unlock()
 	if s.xrayService.IsXrayRunning() {
-		if err = s.xrayService.StopXray(); err != nil {
+		if err = s.xrayService.stopUnderPlanLock(); err != nil {
 			return fmt.Errorf("停止 Xray 失败: %w", err)
 		}
 	}
 	backups, err := replaceXrayFiles(files)
 	if err != nil {
-		if restartErr := s.xrayService.RestartXray(true); restartErr != nil {
+		if restartErr := s.xrayService.restartUnderPlanLock(true); restartErr != nil {
 			return fmt.Errorf("替换 Xray 文件失败: %v；重新启动原版本失败: %w", err, restartErr)
 		}
 		return err
 	}
-	if err = s.xrayService.RestartXray(true); err == nil {
+	if err = s.xrayService.restartUnderPlanLock(true); err == nil {
 		time.Sleep(500 * time.Millisecond)
 		if !s.xrayService.IsXrayRunning() {
 			err = fmt.Errorf("新 Xray 启动后立即退出")
@@ -330,7 +338,7 @@ func (s *ServerService) UpdateXray(version string) error {
 	}
 	if err != nil {
 		rollbackErr := rollbackXrayFiles(backups)
-		oldStartErr := s.xrayService.RestartXray(true)
+		oldStartErr := s.xrayService.restartUnderPlanLock(true)
 		if rollbackErr != nil || oldStartErr != nil {
 			return fmt.Errorf("新 Xray 启动失败: %v；恢复旧版本失败: rollback=%v, restart=%v", err, rollbackErr, oldStartErr)
 		}

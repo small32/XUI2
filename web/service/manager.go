@@ -24,6 +24,7 @@ import (
 	"xui/web/entity"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const managerSettingKey = "managerSettings"
@@ -397,15 +398,7 @@ func (s *ServerManagementService) SaveSetting(setting *entity.ServerSetting) err
 }
 
 func setValue(db *gorm.DB, key, value string) error {
-	var row model.Setting
-	err := db.Where("key = ?", key).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return db.Create(&model.Setting{Key: key, Value: value}).Error
-	}
-	if err != nil {
-		return err
-	}
-	return db.Model(&row).Update("value", value).Error
+	return db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&model.Setting{Key: key, Value: value}).Error
 }
 
 func (s *ServerManagementService) client(node *model.ManagedNode) (*http.Client, error) {
@@ -623,11 +616,11 @@ func (s *ServerManagementService) DispatchPending() error {
 	}
 	var tasks []model.SyncTask
 	// Filter inactive nodes before LIMIT: skipped tasks must not occupy the
-	// first page forever. Explicit resets and their enable steps still run.
+	// first page forever. Resets and enable steps still run. Drain disabled-node deletes last.
 	if err := database.GetDB().Model(&model.SyncTask{}).
 		Joins("JOIN managed_nodes ON managed_nodes.id = sync_tasks.node_id").
-		Where("sync_tasks.status = ? AND sync_tasks.next_retry_at <= ? AND (managed_nodes.enabled = ? OR sync_tasks.kind IN ?) AND NOT EXISTS (SELECT 1 FROM sync_tasks earlier WHERE earlier.node_id = sync_tasks.node_id AND earlier.account_id = sync_tasks.account_id AND earlier.status = ? AND earlier.id < sync_tasks.id AND (managed_nodes.enabled = ? OR earlier.kind IN ?))", "pending", time.Now().Unix(), true, []string{"reset", "enable"}, "pending", true, []string{"reset", "enable"}).
-		Order("sync_tasks.id").Limit(500).Find(&tasks).Error; err != nil {
+		Where("sync_tasks.status = ? AND sync_tasks.next_retry_at <= ? AND (managed_nodes.enabled = ? OR sync_tasks.kind IN ?) AND NOT EXISTS (SELECT 1 FROM sync_tasks earlier WHERE earlier.node_id = sync_tasks.node_id AND earlier.account_id = sync_tasks.account_id AND earlier.status = ? AND earlier.id < sync_tasks.id AND (managed_nodes.enabled = ? OR earlier.kind IN ?))", "pending", time.Now().Unix(), true, []string{"reset", "enable", "delete"}, "pending", true, []string{"reset", "enable", "delete"}).
+		Order("CASE WHEN managed_nodes.enabled = 0 AND sync_tasks.kind = 'delete' THEN 1 ELSE 0 END, sync_tasks.id").Limit(500).Find(&tasks).Error; err != nil {
 		return err
 	}
 	type accountKey struct{ nodeID, accountID int }
@@ -668,7 +661,7 @@ func (s *ServerManagementService) DispatchPending() error {
 		}
 		// Existing monthly reset tasks remain payable even after the node is
 		// disabled for future account synchronization.
-		if !node.Enabled && task.Kind != "reset" && task.Kind != "enable" {
+		if !node.Enabled && task.Kind != "reset" && task.Kind != "enable" && task.Kind != "delete" {
 			continue
 		}
 		if task.Kind == "enable" {
@@ -771,12 +764,13 @@ func (s *ServerManagementService) DispatchPending() error {
 		managerMu.Lock()
 		if err == nil && task.Kind == "reset" && strings.HasPrefix(task.OperationID, "reset-") {
 			var usage struct {
-				Up   int64 `json:"up"`
-				Down int64 `json:"down"`
+				Missing bool
+				Up      int64 `json:"up"`
+				Down    int64 `json:"down"`
 			}
 			if err = json.Unmarshal(result, &usage); err == nil {
 				period, _ := strconv.Atoi(strings.Split(task.OperationID, "-")[1])
-				snap := model.NodeTrafficSnapshot{NodeID: task.NodeID, NodeName: node.Name, AccountID: task.AccountID, Yyyymm: period, Port: task.Port, Up: scaledNodeTraffic(usage.Up, node), Down: scaledNodeTraffic(usage.Down, node), ResetAt: time.Now().Unix()}
+				snap := model.NodeTrafficSnapshot{Missing: usage.Missing, NodeID: task.NodeID, NodeName: node.Name, AccountID: task.AccountID, Yyyymm: period, Port: task.Port, Up: scaledNodeTraffic(usage.Up, node), Down: scaledNodeTraffic(usage.Down, node), ResetAt: time.Now().Unix()}
 				err = database.GetDB().Transaction(func(tx *gorm.DB) error {
 					if err := tx.Where("node_id = ? AND account_id = ? AND yyyymm = ?", snap.NodeID, snap.AccountID, snap.Yyyymm).FirstOrCreate(&snap).Error; err != nil {
 						return err

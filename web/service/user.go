@@ -1,6 +1,7 @@
 package service
 
 import (
+	"crypto/subtle"
 	"errors"
 	"strings"
 
@@ -33,7 +34,7 @@ func VerifyPassword(stored, password string) (ok, isPlain bool) {
 		return err == nil, false
 	}
 	// 历史明文（老库）：直接比对。
-	return stored == password, true
+	return subtle.ConstantTimeCompare([]byte(stored), []byte(password)) == 1, true
 }
 
 type UserService struct {

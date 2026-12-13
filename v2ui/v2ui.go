@@ -14,6 +14,11 @@ func MigrateFromV2UI(dbPath string) error {
 	if err != nil {
 		return common.NewError("init v2-ui database failed:", err)
 	}
+	conn, e := v2db.DB()
+	if e != nil {
+		return e
+	}
+	defer conn.Close()
 	err = database.InitDB(config.GetDBPath())
 	if err != nil {
 		return common.NewError("init xui database failed:", err)

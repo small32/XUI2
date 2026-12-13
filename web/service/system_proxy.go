@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -84,7 +85,9 @@ func ApplySystemProxy(enabled bool) error {
 		return err
 	}
 	if _, err := exec.LookPath("systemctl"); err == nil {
-		cmd := exec.Command("systemctl", "daemon-reload")
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "systemctl", "daemon-reload")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("更新证书续期代理环境失败: %s: %w", out, err)
 		}

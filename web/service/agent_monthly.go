@@ -32,10 +32,18 @@ func previousMonth(t time.Time) int {
 }
 
 // ResetAgentTraffic returns the exact pre-reset counters. A monthly snapshot
-// survives retries and manager outages; an old missing period fails closed.
+// survives retries and manager outages; unknown periods are explicitly marked.
 func ResetAgentTraffic(accountID, port, period int, operation string) (json.RawMessage, error) {
 	agentMonthlyMu.Lock()
 	defer agentMonthlyMu.Unlock()
+	// A manager request can arrive before the first scheduled local rollover.
+	now := time.Now().In(common.ShanghaiLocation)
+	last := previousMonth(now)
+	if period == last {
+		if err := rollAgentMonth(now); err != nil {
+			return nil, err
+		}
+	}
 	var result json.RawMessage
 	err := database.GetDB().Transaction(func(tx *gorm.DB) error {
 		var prior model.AgentOperation
@@ -45,41 +53,43 @@ func ResetAgentTraffic(accountID, port, period int, operation string) (json.RawM
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		var in model.Inbound
-		if err := tx.Where("manager_account_id = ? AND port = ?", accountID, port).First(&in).Error; err != nil {
-			return err
+		if accountID <= 0 || (period != 0 && (period < 202001 || period > last || period%100 < 1 || period%100 > 12)) {
+			return errors.New("无效的月结账号或月份")
 		}
-		var up, down int64
-		if period > 0 {
-			if !in.MonthlyReset {
-				return errors.New("账号不是按月计费")
-			}
-			var snapshot model.AgentMonthlySnapshot
-			err := tx.Where("account_id = ? AND yyyymm = ?", accountID, period).First(&snapshot).Error
-			if err == nil {
-				up, down = snapshot.Up, snapshot.Down
-			} else if errors.Is(err, gorm.ErrRecordNotFound) {
-				if period < previousMonth(time.Now().In(common.ShanghaiLocation)) {
-					return fmt.Errorf("月份 %d 缺少原始快照，不能准确恢复历史流量", period)
-				}
-				up, down = in.Up, in.Down
-				snapshot = model.AgentMonthlySnapshot{AccountID: accountID, Yyyymm: period, Port: port, Up: up, Down: down, ResetAt: time.Now().Unix()}
-				if err := tx.Create(&snapshot).Error; err != nil {
-					return err
-				}
-				if err := tx.Model(&in).UpdateColumns(map[string]interface{}{"up": 0, "down": 0}).Error; err != nil {
-					return err
-				}
-			} else {
+		var snap model.AgentMonthlySnapshot
+		if period != 0 {
+			err := tx.Where("account_id = ? AND yyyymm = ?", accountID, period).First(&snap).Error
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
-		} else {
-			up, down = in.Up, in.Down
+			if snap.Id == 0 && period < last {
+				// Never charge today's counters to a historical month.
+				snap.Missing = true
+			}
+		}
+		if snap.Id == 0 && !snap.Missing {
+			var in model.Inbound
+			q := tx.Where("manager_account_id = ?", accountID)
+			if period == 0 {
+				q = q.Where("port = ?", port)
+			}
+			if err := q.First(&in).Error; err != nil {
+				return err
+			}
+			snap = model.AgentMonthlySnapshot{AccountID: accountID, Yyyymm: period, Port: in.Port, Up: in.Up, Down: in.Down, ResetAt: time.Now().Unix()}
+			if period != 0 {
+				if !in.MonthlyReset {
+					return errors.New("账号不是按月计费")
+				}
+				if err := tx.Create(&snap).Error; err != nil {
+					return err
+				}
+			}
 			if err := tx.Model(&in).UpdateColumns(map[string]interface{}{"up": 0, "down": 0}).Error; err != nil {
 				return err
 			}
 		}
-		b, _ := json.Marshal(map[string]interface{}{"up": up, "down": down, "port": port})
+		b, _ := json.Marshal(map[string]interface{}{"up": snap.Up, "down": snap.Down, "missing": snap.Missing, "port": port})
 		result = b
 		return tx.Create(&model.AgentOperation{OperationID: operation, Kind: "traffic-reset", Result: string(b)}).Error
 	})
@@ -89,7 +99,13 @@ func ResetAgentTraffic(accountID, port, period int, operation string) (json.RawM
 // Agents roll over counters locally even if the manager is temporarily down.
 // The manager later fetches the same durable snapshots via the reset API.
 func MaybeAgentMonthlyReset() error {
-	now := time.Now().In(common.ShanghaiLocation)
+	agentMonthlyMu.Lock()
+	defer agentMonthlyMu.Unlock()
+	return rollAgentMonth(time.Now().In(common.ShanghaiLocation))
+}
+
+// Caller holds agentMonthlyMu. Commit snapshots, counters and checkpoint together.
+func rollAgentMonth(now time.Time) error {
 	current := TrafficYyyymm(now)
 	var row model.Setting
 	err := database.GetDB().Where("key = ?", agentMonthKey).First(&row).Error
@@ -103,22 +119,50 @@ func MaybeAgentMonthlyReset() error {
 	if err != nil {
 		return err
 	}
-	for confirmed < current {
-		period := confirmed
+	if confirmed < 202001 || confirmed%100 < 1 || confirmed%100 > 12 || confirmed > current {
+		return fmt.Errorf("异常的月结月份 %d", confirmed)
+	}
+	if confirmed == current {
+		return nil
+	}
+	return database.GetDB().Transaction(func(tx *gorm.DB) error {
 		var accounts []model.Inbound
-		if err := database.GetDB().Where("manager_account_id > 0 AND monthly_reset = ?", true).Find(&accounts).Error; err != nil {
+		if err := tx.Where("manager_account_id > 0 AND monthly_reset = ?", true).Find(&accounts).Error; err != nil {
 			return err
 		}
+		last := previousMonth(now)
 		for _, in := range accounts {
-			operation := fmt.Sprintf("agent-rollover-%d-%d", period, in.ManagerAccountID)
-			if _, err := ResetAgentTraffic(in.ManagerAccountID, in.Port, period, operation); err != nil {
+			var existing []model.AgentMonthlySnapshot
+			if err := tx.Where("account_id = ? AND yyyymm BETWEEN ? AND ?", in.ManagerAccountID, confirmed, last).Find(&existing).Error; err != nil {
 				return err
 			}
+			seen := map[int]bool{}
+			for _, snap := range existing {
+				seen[snap.Yyyymm] = true
+			}
+			gap := false
+			for period := confirmed; period < current; period = nextMonth(period) {
+				if seen[period] {
+					gap = false
+					continue
+				}
+				gap = gap || period != last
+				snap := model.AgentMonthlySnapshot{AccountID: in.ManagerAccountID, Yyyymm: period, Port: in.Port, ResetAt: now.Unix(), Missing: gap}
+				if period == last {
+					if gap {
+						snap.UnallocatedUp, snap.UnallocatedDown = in.Up, in.Down
+					} else {
+						snap.Up, snap.Down = in.Up, in.Down
+					}
+					if err := tx.Model(&in).UpdateColumns(map[string]interface{}{"up": 0, "down": 0}).Error; err != nil {
+						return err
+					}
+				}
+				if err := tx.Create(&snap).Error; err != nil {
+					return err
+				}
+			}
 		}
-		confirmed = nextMonth(confirmed)
-		if err := setValue(database.GetDB(), agentMonthKey, strconv.Itoa(confirmed)); err != nil {
-			return err
-		}
-	}
-	return nil
+		return setValue(tx, agentMonthKey, strconv.Itoa(current))
+	})
 }

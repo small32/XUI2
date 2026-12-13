@@ -149,6 +149,7 @@ func (a *AgentAPI) upsert(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "invalid inbound"})
 		return
 	}
+	payload.StreamSettings = service.NormalizeStream(payload.StreamSettings)
 	if payload.ManagerAccountID <= 0 || payload.Port != port || len(payload.ManagerRevision) != 64 || payload.Protocol == "" || !json.Valid([]byte(payload.Settings)) || !json.Valid([]byte(payload.StreamSettings)) {
 		c.JSON(400, gin.H{"error": "invalid inbound configuration"})
 		return

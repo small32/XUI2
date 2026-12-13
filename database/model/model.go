@@ -155,16 +155,19 @@ type AgentOperation struct {
 }
 
 type AgentMonthlySnapshot struct {
-	Id        int `gorm:"primaryKey;autoIncrement"`
-	AccountID int `gorm:"uniqueIndex:idx_agent_month_account"`
-	Yyyymm    int `gorm:"uniqueIndex:idx_agent_month_account"`
-	Port      int
-	Up        int64
-	Down      int64
-	ResetAt   int64
+	UnallocatedUp, UnallocatedDown int64
+	Missing                        bool
+	Id                             int `gorm:"primaryKey;autoIncrement"`
+	AccountID                      int `gorm:"uniqueIndex:idx_agent_month_account"`
+	Yyyymm                         int `gorm:"uniqueIndex:idx_agent_month_account"`
+	Port                           int
+	Up                             int64
+	Down                           int64
+	ResetAt                        int64
 }
 
 type NodeTrafficSnapshot struct {
+	Missing   bool
 	Id        int `gorm:"primaryKey;autoIncrement"`
 	NodeID    int `gorm:"uniqueIndex:idx_node_month_account"`
 	AccountID int `gorm:"uniqueIndex:idx_node_month_account"`
@@ -194,7 +197,7 @@ func (i *Inbound) GenXrayInboundConfig() *xray.InboundConfig {
 
 type Setting struct {
 	Id    int    `json:"id" form:"id" gorm:"primaryKey;autoIncrement"`
-	Key   string `json:"key" form:"key"`
+	Key   string `json:"key" form:"key" gorm:"uniqueIndex"`
 	Value string `json:"value" form:"value"`
 }
 

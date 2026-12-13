@@ -105,14 +105,26 @@ before_show_menu() {
     show_menu
 }
 
+run_installer() {
+    local script status
+    script=$(mktemp) || return 1
+    if ! curl -fsSL --connect-timeout 10 --max-time 120 "${XUI_RAW_URL}/install.sh" -o "$script" || [[ ! -s "$script" ]] || ! bash -n "$script"; then
+        rm -f "$script"
+        LOGE "安装脚本下载或校验失败"
+        return 1
+    fi
+    bash "$script"
+    status=$?
+    rm -f "$script"
+    return "$status"
+}
+
 install() {
-    bash <(curl -Ls "${XUI_RAW_URL}/install.sh")
-    if [[ $? == 0 ]]; then
-        if [[ $# == 0 ]]; then
-            start
-        else
-            start 0
-        fi
+    run_installer || return 1
+    if [[ $# == 0 ]]; then
+        start
+    else
+        start 0
     fi
 }
 
@@ -125,11 +137,9 @@ update() {
         fi
         return 0
     fi
-    bash <(curl -Ls "${XUI_RAW_URL}/install.sh")
-    if [[ $? == 0 ]]; then
-        LOGI "更新完成，已自动重启面板 "
-        exit 0
-    fi
+    run_installer || return 1
+    LOGI "更新完成，已自动重启面板 "
+    exit 0
 }
 
 uninstall() {
@@ -142,6 +152,8 @@ uninstall() {
     fi
     systemctl stop xui
     systemctl disable xui
+    systemctl disable --now xui-ssl.timer 2>/dev/null
+    rm -f /etc/systemd/system/xui-ssl.{timer,service}
     rm -f /etc/profile.d/xui-proxy.sh /etc/apt/apt.conf.d/99xui-proxy /etc/systemd/system/xui-ssl.service.d/proxy.conf
     rm /etc/systemd/system/xui.service -f
     systemctl daemon-reload
@@ -166,7 +178,11 @@ reset_user() {
         fi
         return 0
     fi
-    /usr/local/xui/xui setting -username admin -password admin
+    if /usr/local/xui/xui setting -h 2>&1 | grep -q -- '-password-stdin'; then
+        printf '%s' admin | /usr/local/xui/xui setting -username admin -password-stdin || return 1
+    else
+        /usr/local/xui/xui setting -username admin -password admin || return 1
+    fi
     echo -e "用户名和密码已重置为 ${green}admin${plain}，现在请重启面板"
     confirm_restart
 }
@@ -351,8 +367,10 @@ install_bbr() {
 }
 
 update_shell() {
-    curl -fL "${XUI_RAW_URL}/xui.sh" -o /usr/bin/xui
-    if [[ $? != 0 ]]; then
+    local script
+    script=$(mktemp /usr/bin/.xui.XXXXXX) || return 1
+    if ! curl -fsSL --connect-timeout 10 --max-time 120 "${XUI_RAW_URL}/xui.sh" -o "$script" || [[ ! -s "$script" ]] || ! bash -n "$script" || ! chmod 755 "$script" || ! mv -f "$script" /usr/bin/xui; then
+        rm -f "$script"
         echo ""
         LOGE "下载脚本失败，请检查本机能否连接 GitHub"
         before_show_menu
@@ -492,8 +510,8 @@ ssl_cert_issue() {
         read -r -p "Input your domain here:" CF_Domain
         LOGD "你的域名设置为:${CF_Domain}"
         LOGD "请设置API密钥:"
-        read -r -p "Input your key here:" CF_GlobalKey
-        LOGD "你的API密钥为:${CF_GlobalKey}"
+        read -r -s -p "Input your key here:" CF_GlobalKey
+        echo
         LOGD "请设置注册邮箱:"
         read -r -p "Input your email here:" CF_AccountEmail
         LOGD "你的注册邮箱为:${CF_AccountEmail}"

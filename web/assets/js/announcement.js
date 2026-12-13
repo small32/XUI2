@@ -50,7 +50,7 @@
     }
 
     function formatTime(seconds) {
-        return seconds ? new Date(seconds * 1000).toLocaleString() : '-';
+        return seconds ? new Date(seconds * 1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) : '-';
     }
 
     // 已读跟着账号走，由服务端在 active/history 响应里给出，前端不再本地缓存。

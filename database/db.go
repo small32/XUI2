@@ -124,7 +124,18 @@ func initInbound() error {
 }
 
 func initSetting() error {
-	return db.AutoMigrate(&model.Setting{})
+	return db.Transaction(func(tx *gorm.DB) error {
+		if tx.Migrator().HasTable(&model.Setting{}) && !tx.Migrator().HasIndex(&model.Setting{}, "idx_settings_key") {
+			// Match getSetting.First and preserve duplicate values for recovery.
+			if err := tx.Exec("CREATE TABLE IF NOT EXISTS settings_duplicate_backup AS SELECT * FROM settings WHERE id NOT IN (SELECT MIN(id) FROM settings GROUP BY key)").Error; err != nil {
+				return err
+			}
+			if err := tx.Exec("DELETE FROM settings WHERE id NOT IN (SELECT MIN(id) FROM settings GROUP BY key)").Error; err != nil {
+				return err
+			}
+		}
+		return tx.AutoMigrate(&model.Setting{})
+	})
 }
 
 func initTrafficSnapshot() error {
@@ -169,10 +180,16 @@ func InitDB(dbPath string) error {
 	c := &gorm.Config{
 		Logger: gormLogger,
 	}
-	db, err = gorm.Open(sqlite.Open(dbPath), c)
+	db, err = gorm.Open(sqlite.Open(dbPath+"?_journal_mode=WAL&_busy_timeout=10000&_synchronous=FULL"), c)
 	if err != nil {
 		return err
 	}
+	sqlDB, e := db.DB()
+	if e != nil {
+		return e
+	}
+	sqlDB.SetMaxOpenConns(8)
+	sqlDB.SetMaxIdleConns(4)
 	if err := os.Chmod(dbPath, 0600); err != nil {
 		return err
 	}
@@ -221,5 +238,5 @@ func CloseDB() {
 }
 
 func IsNotFound(err error) bool {
-	return err == gorm.ErrRecordNotFound
+	return errors.Is(err, gorm.ErrRecordNotFound)
 }

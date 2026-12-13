@@ -171,7 +171,15 @@ func (s *InboundService) GetInboundByPort(port int) (*model.Inbound, error) {
 // settings / streamSettings / sniffing 是裸 JSON 拼进 config.json 的，非法内容会让
 // 整份配置无法解析，该被控端的所有入站一起起不来；listen 是手工加引号拼的，
 // 出现引号或反斜杠会破坏 JSON 结构。
+func NormalizeStream(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return "{}"
+	}
+	return raw
+}
+
 func ValidateInboundPayload(in *model.Inbound) error {
+	in.StreamSettings = NormalizeStream(in.StreamSettings)
 	for _, field := range []struct {
 		name string
 		raw  string

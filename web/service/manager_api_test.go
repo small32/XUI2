@@ -101,7 +101,7 @@ func TestAgentMonthlyResetIsIdempotent(t *testing.T) {
 	if err := database.GetDB().Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
-	period := previousMonth(time.Now())
+	period := previousMonth(time.Now().In(common.ShanghaiLocation))
 	first, err := ResetAgentTraffic(99, 34872, period, "reset-first-operation")
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +248,23 @@ func TestManagerMonthlySnapshotUsesAgentResetResult(t *testing.T) {
 	}
 }
 
+func TestMissingMonthIsVisible(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "missing.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.CloseDB)
+	db := database.GetDB()
+	for _, row := range []interface{}{&model.TrafficSnapshot{InboundId: 7, Yyyymm: 202603}, &model.NodeTrafficSnapshot{AccountID: 7, NodeID: 2, NodeName: "B", Yyyymm: 202603, Missing: true}} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := new(ServerManagementService).TrafficResetSnapshots(7)
+	if err != nil || len(page.Rows) != 1 || !strings.Contains(page.Rows[0].UsedText, "数据不完整") || page.Rows[0].NodeUsedText["B (#2)"] != "缺少月度快照" {
+		t.Fatalf("%+v %v", page, err)
+	}
+}
+
 func TestTrafficFollowsAccountAfterPortChange(t *testing.T) {
 	if err := database.InitDB(filepath.Join(t.TempDir(), "port.db")); err != nil {
 		t.Fatal(err)
@@ -267,5 +284,65 @@ func TestTrafficFollowsAccountAfterPortChange(t *testing.T) {
 	rows, err := new(ServerManagementService).GetTrafficCache()
 	if err != nil || len(rows) != 1 || rows[0].Port != 23456 || rows[0].Used != 100 {
 		t.Fatalf("cache did not follow account: %v %v", rows, err)
+	}
+}
+
+func TestAgentMonthGapRecovery(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "gap.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(database.CloseDB)
+	db := database.GetDB()
+	now := time.Now().In(common.ShanghaiLocation)
+	last := previousMonth(now)
+	first := previousMonth(time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).AddDate(0, -1, 0))
+	if err := setValue(db, agentMonthKey, strconv.Itoa(first)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int{1, 2} {
+		in := model.Inbound{ManagerAccountID: id, Port: 40000 + id, Tag: strconv.Itoa(id), MonthlyReset: true, Up: 21, Down: 40}
+		if err := db.Create(&in).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.AgentMonthlySnapshot{AccountID: 2, Yyyymm: first, Up: 7}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := MaybeAgentMonthlyReset(); err != nil {
+		t.Fatal(err)
+	}
+	var gap model.AgentMonthlySnapshot
+	if err := db.Where("account_id=1 AND yyyymm=?", last).First(&gap).Error; err != nil || !gap.Missing || gap.Up != 0 || gap.UnallocatedUp != 21 || gap.UnallocatedDown != 40 {
+		t.Fatalf("gap %+v %v", gap, err)
+	}
+	if err := db.Model(&model.Inbound{}).Where("manager_account_id=2").Update("up", 13).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := MaybeAgentMonthlyReset(); err != nil {
+		t.Fatal(err)
+	}
+	for period, want := range map[int]int64{first: 7, last: 21} {
+		raw, err := ResetAgentTraffic(2, 39999, period, "retry-month-"+strconv.Itoa(period))
+		var got struct {
+			Up      int64
+			Missing bool
+		}
+		if err != nil || json.Unmarshal(raw, &got) != nil || got.Missing || got.Up != want {
+			t.Fatalf("snapshot %s %v", raw, err)
+		}
+	}
+	var in model.Inbound
+	if err := db.Where("manager_account_id=2").First(&in).Error; err != nil || in.Up != 13 || in.Down != 0 {
+		t.Fatalf("new month counters %+v %v", in, err)
+	}
+	if _, err := ResetAgentTraffic(2, 39999, 0, "manual-wrong-port"); err == nil {
+		t.Fatal("manual reset ignored port")
+	}
+}
+func TestEmptyNodeStream(t *testing.T) {
+	in := model.Inbound{Protocol: model.Trojan, Settings: "{}", StreamSettings: " "}
+	desired, err := InboundForNode(&in, 1)
+	if err != nil || desired.StreamSettings != "{}" {
+		t.Fatalf("%+v %v", desired, err)
 	}
 }

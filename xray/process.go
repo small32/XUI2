@@ -149,7 +149,9 @@ func (p *process) refreshAPIPortLocked() {
 // queryVersion 执行 xray -version 取版本号。不触碰进程字段，由调用方在持锁后写入，
 // 避免占着写锁做外部命令 IO。
 func queryVersion() string {
-	cmd := exec.Command(GetBinaryPath(), "-version")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, GetBinaryPath(), "-version")
 	data, err := cmd.Output()
 	if err != nil {
 		return "Unknown"
@@ -183,12 +185,20 @@ func (p *process) Start() (err error) {
 		return common.NewErrorf("生成 xray 配置文件失败: %v", err)
 	}
 	configPath := GetConfigPath()
-	err = os.WriteFile(configPath, data, 0600)
+	tmp, err := os.CreateTemp("bin", ".config-*.json")
 	if err != nil {
-		return common.NewErrorf("写入配置文件失败: %v", err)
+		return err
 	}
-	if err = os.Chmod(configPath, 0600); err != nil {
-		return common.NewErrorf("限制配置文件权限失败: %v", err)
+	defer os.Remove(tmp.Name())
+	if _, err = tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	if err = os.Rename(tmp.Name(), configPath); err != nil {
+		return common.NewErrorf("写入配置文件失败: %v", err)
 	}
 
 	cmd := exec.Command(GetBinaryPath(), "-c", configPath)

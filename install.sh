@@ -146,13 +146,15 @@ build_source_archive() {
 }
 
 configure_role() {
-    mkdir -p /etc/xui
-    chmod 700 /etc/xui
-    printf 'XUI_ROLE=%s\n' "$XUI_ROLE" > /etc/xui/role.env
-    chmod 600 /etc/xui/role.env
+    mkdir -p /etc/xui || return 1
+    chmod 700 /etc/xui || return 1
+    printf 'XUI_ROLE=%s\n' "$XUI_ROLE" > /etc/xui/role.env || return 1
+    chmod 600 /etc/xui/role.env || return 1
     if [[ "$XUI_ROLE" == agent && ! -f /etc/xui/agent.env ]]; then
-        printf 'XUI_AGENT_TOKEN=%s\n' "$(openssl rand -hex 32)" > /etc/xui/agent.env
-        chmod 600 /etc/xui/agent.env
+        local token
+        token=$(openssl rand -hex 32) || return 1
+        printf 'XUI_AGENT_TOKEN=%s\n' "$token" > /etc/xui/agent.env || return 1
+        chmod 600 /etc/xui/agent.env || return 1
     fi
     if [[ ! -f /etc/xui/panel.crt || ! -f /etc/xui/panel.key ]]; then
         read -r -p "本机面板的主机名或 IP [$(hostname -f)]: " api_host
@@ -163,8 +165,8 @@ configure_role() {
             alt_name="DNS:${api_host}"
         fi
         openssl req -x509 -newkey rsa:3072 -nodes -days 365 -keyout /etc/xui/panel.key -out /etc/xui/panel.crt -subj "/CN=${api_host}" -addext "subjectAltName=${alt_name}" || return 1
-        chmod 600 /etc/xui/panel.key
-        chmod 644 /etc/xui/panel.crt
+        chmod 600 /etc/xui/panel.key || return 1
+        chmod 644 /etc/xui/panel.crt || return 1
     fi
     # Reuse an actual certificate/key pair from /root/cert on every install
     # and upgrade. A stale .cer or unrelated .key must not replace the panel
@@ -298,9 +300,14 @@ config_after_install() {
         read -p "请设置面板访问端口:" config_port
         echo -e "${yellow}您的面板访问端口将设定为:${config_port}${plain}"
         echo -e "${yellow}确认设定,设定中${plain}"
-        /usr/local/xui/xui setting -username admin -password "${config_password}"
-        echo -e "${yellow}账户密码设定完成${plain}"
-        /usr/local/xui/xui setting -port "${config_port}"
+        if /usr/local/xui/xui setting -h 2>&1 | grep -q -- '-password-stdin'; then
+            printf '%s' "$config_password" | /usr/local/xui/xui setting -username admin -password-stdin || return 1
+            echo "账户密码设定完成"
+        else
+            echo "旧版本不支持安全传入密码，请登录面板修改密码"
+        fi
+        unset config_password
+        /usr/local/xui/xui setting -port "${config_port}" || return 1
         echo -e "${yellow}面板端口设定完成${plain}"
     else
         echo -e "${red}已取消,所有设置项均为默认设置,请及时修改${plain}"
@@ -324,6 +331,11 @@ install_xui() {
         if ! curl -fL --retry 3 -o "$pkg_path" "$pkg_url"; then
             echo "下载发行包失败"; exit 1
         fi
+        sums=$(curl -fsSL --retry 3 --max-time 60 "${XUI_RELEASE_URL}/${last_version}/SHA256SUMS") || { echo "下载校验文件失败"; exit 1; }
+        expected=$(awk -v name="${pkg_path##*/}" '$2==name || $2==("*" name) {print $1}' <<< "$sums")
+        if [[ ! "$expected" =~ ^[a-fA-F0-9]{64}$ ]] || ! printf '%s *%s\n' "$expected" "$pkg_path" | sha256sum -c -; then
+            echo "安装包 SHA256 校验失败，保留原安装"; exit 1
+        fi
     else
         build_source_archive "$pkg_path" || { echo "从源码构建安装包失败"; exit 1; }
         last_version="source"
@@ -337,29 +349,54 @@ install_xui() {
         echo -e "${red}安装包内容不完整，保留当前安装${plain}"; rm -rf "$staging_dir"; exit 1
     fi
     rm -f xui-linux-${arch}.tar.gz
-    systemctl stop xui
     old_dir="/usr/local/xui"
-    backup_dir="/usr/local/xui.previous"
-    rm -rf "$backup_dir"
-    if [[ -e "$old_dir" ]]; then mv "$old_dir" "$backup_dir"; fi
-    mv "$staging_dir/xui" "$old_dir" || { [[ -e "$backup_dir" ]] && mv "$backup_dir" "$old_dir"; rm -rf "$staging_dir"; exit 1; }
-    rm -rf "$staging_dir"
-    cd "$old_dir"
-    chmod +x xui bin/xray-linux-${arch}
-    cp -f xui.service /etc/systemd/system/
-    cp -f xui.sh /usr/bin/xui
-    chmod +x /usr/local/xui/xui.sh
-    chmod +x /usr/bin/xui
-    configure_role || { echo "角色配置失败"; exit 1; }
-    config_after_install
+    backup_dir="$staging_dir/previous"
+    local file
+    local files=(/usr/bin/xui /etc/systemd/system/xui.service /etc/xui)
+    systemctl stop xui || { if [[ -d "$old_dir" ]]; then exit 1; fi; }
+    for file in "${files[@]}"; do
+        if [[ -e "$file" ]]; then
+            cp -a --parents "$file" "$staging_dir" || { systemctl start xui; exit 1; }
+        fi
+    done
+    if [[ -e "$old_dir" ]]; then mv "$old_dir" "$backup_dir" || { systemctl start xui; exit 1; }; fi
+    rollback_install() {
+        echo "安装失败，正在恢复原有文件"
+        systemctl stop xui 2>/dev/null
+        cd /usr/local || exit 1
+        rm -rf /usr/local/xui
+        if [[ -e "$backup_dir" ]]; then mv "$backup_dir" "$old_dir" || exit 1; fi
+        for file in "${files[@]}"; do
+            if [[ -e "$staging_dir$file" ]]; then
+                if [[ "$file" == /etc/xui ]]; then
+                    # Restore database together with its matching WAL files.
+                    rm -f /etc/xui/xui.db-wal /etc/xui/xui.db-shm
+                fi
+                cp -a "$staging_dir$file" "$(dirname "$file")/" || exit 1
+            elif [[ "$file" != /etc/xui ]]; then
+                rm -f "$file"
+            fi
+        done
+        systemctl daemon-reload
+        if [[ -d "$old_dir" ]]; then systemctl start xui || echo "旧服务启动失败，请检查 systemctl status xui"; fi
+        echo "备份保留在 $staging_dir"
+        exit 1
+    }
+    mv "$staging_dir/xui" "$old_dir" || rollback_install
+    cd "$old_dir" || rollback_install
+    chmod +x xui xui.sh bin/xray-linux-${arch} || rollback_install
+    cp -f xui.service /etc/systemd/system/ || rollback_install
+    install -m 755 xui.sh /usr/bin/xui || rollback_install
+    configure_role || rollback_install
+    config_after_install || rollback_install
     #echo -e "如果是全新安装，默认网页端口为 ${green}54321${plain}，用户名和密码默认都是 ${green}admin${plain}"
     #echo -e "请自行确保此端口没有被其他程序占用，${yellow}并且确保 54321 端口已放行${plain}"
     #    echo -e "若想将 54321 修改为其它端口，输入 xui 命令进行修改，同样也要确保你修改的端口也是放行的"
     #echo -e ""
     #echo -e "如果是更新面板，则按你之前的方式访问面板"
     #echo -e ""
-    systemctl daemon-reload
-    systemctl enable xui
+    systemctl daemon-reload || rollback_install
+    systemctl enable xui || rollback_install
     start_ok=1
     systemctl start xui || start_ok=0
     # Type=simple reports success as soon as the process is spawned. Wait for
@@ -381,15 +418,8 @@ install_xui() {
             sleep 1
         done
     fi
-    if [[ $start_ok -ne 1 ]]; then
-        echo -e "${red}新版本启动失败，正在恢复旧版本${plain}"
-        rm -rf "$old_dir"
-        [[ -e "$backup_dir" ]] && mv "$backup_dir" "$old_dir"
-        systemctl daemon-reload
-        systemctl start xui
-        exit 1
-    fi
-    rm -rf "$backup_dir"
+    if [[ $start_ok -ne 1 ]]; then rollback_install; fi
+    rm -rf "$staging_dir"
 
     echo -e "${green}xui v${last_version}${plain} 安装完成，面板已启动，"
     report_agent_certificate

@@ -374,15 +374,20 @@ func TestDisabledNodeTasksDoNotFillDispatchPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(database.CloseDB)
-	var upserts int
+	var upserts, deletes atomic.Int32
 	agent := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/capabilities" {
 			w.Write([]byte(`{"apiVersion":1}`))
 			return
 		}
+		if r.Method == http.MethodDelete {
+			deletes.Add(1)
+			w.Write([]byte("{\"applied\":true}"))
+			return
+		}
 		if r.Method == http.MethodPut {
-			upserts++
+			upserts.Add(1)
 			w.Write([]byte(`{"applied":true}`))
 			return
 		}
@@ -414,8 +419,8 @@ func TestDisabledNodeTasksDoNotFillDispatchPage(t *testing.T) {
 	if err := enqueue(database.GetDB(), nodes[1].Id, &in, "upsert", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.DispatchPending(); err != nil || upserts != 1 {
-		t.Fatalf("enabled node was starved: calls=%d err=%v", upserts, err)
+	if err := s.DispatchPending(); err != nil || upserts.Load() != 1 || deletes.Load() == 0 {
+		t.Fatalf("enabled node was starved: calls=%d deletes=%d err=%v", upserts.Load(), deletes.Load(), err)
 	}
 }
 

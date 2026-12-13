@@ -69,7 +69,9 @@ func (s *XrayService) GetXrayResult() string {
 	// 取到结果后再加写锁回填缓存。
 	res := proc.GetResult()
 	lock.Lock()
-	result = res
+	if p == proc {
+		result = res
+	}
 	lock.Unlock()
 	return res
 }
@@ -148,6 +150,11 @@ func (s *XrayService) GetXrayTrafficSnapshot() ([]*xray.Traffic, uint64, error) 
 	// 读累计值且不重置 xray 计数器。清零由 XrayTrafficJob 在成功落库后推进基线完成，
 	// 避免"先清零、写库失败"导致该间隔流量永久丢失。
 	traffic, err := proc.GetTraffic(false)
+	lock.RLock()
+	defer lock.RUnlock()
+	if p != proc || generation != processGeneration {
+		return nil, generation, errors.New("Xray 已切换，丢弃跨进程流量采样")
+	}
 	return traffic, generation, err
 }
 
@@ -155,8 +162,9 @@ func (s *XrayService) RestartXray(isForce bool) error {
 	// Serialize the entire read/build/reload with template checks and switches.
 	planMu.Lock()
 	defer planMu.Unlock()
-	lock.Lock()
-	defer lock.Unlock()
+	return s.restartUnderPlanLock(isForce)
+}
+func (s *XrayService) restartUnderPlanLock(isForce bool) error {
 	logger.Debug("restart xray, force:", isForce)
 
 	xrayConfig, err := s.GetXrayConfig()
@@ -164,23 +172,29 @@ func (s *XrayService) RestartXray(isForce bool) error {
 		return err
 	}
 
-	if p != nil && p.IsRunning() {
-		if !isForce && p.GetConfig().Equals(xrayConfig) {
-			logger.Debug("not need to restart xray")
-			return nil
-		}
+	lock.RLock()
+	running := isXrayRunningLocked()
+	same := running && !isForce && p.GetConfig().Equals(xrayConfig)
+	lock.RUnlock()
+	if same {
+		return nil
+	}
+	if running {
 		if err := checkTemplate(xrayConfig); err != nil {
 			return err
 		}
-		if err := stopForTemplateLocked(); err != nil {
-			return err
-		}
 	}
-
+	lock.Lock()
+	if err := stopForTemplateLocked(); err != nil {
+		lock.Unlock()
+		return err
+	}
 	p = xray.NewProcess(xrayConfig)
 	processGeneration++
 	result = ""
-	if err := p.Start(); err != nil {
+	err = p.Start()
+	lock.Unlock()
+	if err != nil {
 		_ = ApplySystemProxy(false)
 		return err
 	}
@@ -196,6 +210,11 @@ func (s *XrayService) RestartXray(isForce bool) error {
 }
 
 func (s *XrayService) StopXray() error {
+	planMu.Lock()
+	defer planMu.Unlock()
+	return s.stopUnderPlanLock()
+}
+func (s *XrayService) stopUnderPlanLock() error {
 	lock.Lock()
 	defer lock.Unlock()
 	logger.Debug("stop xray")

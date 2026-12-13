@@ -3,10 +3,12 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
+	_ "time/tzdata"
 	_ "unsafe"
 	"xui/config"
 	"xui/database"
@@ -53,7 +55,7 @@ func runWebServer() {
 	sigCh := make(chan os.Signal, 1)
 	//信号量捕获处理：SIGHUP 用于热重启，SIGTERM 用于正常退出。
 	//注意 SIGKILL 无法被捕获，无需也不应注册。
-	signal.Notify(sigCh, syscall.SIGHUP, syscall.SIGTERM)
+	signal.Notify(sigCh, syscall.SIGHUP, syscall.SIGTERM, os.Interrupt)
 	for {
 		sig := <-sigCh
 
@@ -120,8 +122,7 @@ func showSetting(show bool) {
 func updateSetting(port int, username string, password string) {
 	err := database.InitDB(config.GetDBPath())
 	if err != nil {
-		fmt.Println(err)
-		return
+		log.Fatal(err)
 	}
 
 	settingService := service.SettingService{}
@@ -129,7 +130,7 @@ func updateSetting(port int, username string, password string) {
 	if port > 0 {
 		err := settingService.SetPort(port)
 		if err != nil {
-			fmt.Println("set port failed:", err)
+			log.Fatal("set port failed: ", err)
 		} else {
 			fmt.Printf("set port %v success", port)
 		}
@@ -141,7 +142,7 @@ func updateSetting(port int, username string, password string) {
 		}
 		err := userService.UpdateFirstUser(username, password)
 		if err != nil {
-			fmt.Println("set username and password failed:", err)
+			log.Fatal("set username and password failed: ", err)
 		} else {
 			fmt.Println("set username and password success")
 		}
@@ -167,6 +168,7 @@ func main() {
 	var port int
 	var username string
 	var password string
+	stdinPassword := settingCmd.Bool("password-stdin", false, "read admin password from stdin")
 	var reset bool
 	var show bool
 	var certFile, keyFile string
@@ -217,6 +219,13 @@ func main() {
 		if err != nil {
 			fmt.Println(err)
 			return
+		}
+		if *stdinPassword {
+			data, e := io.ReadAll(io.LimitReader(os.Stdin, 73))
+			if e != nil || len(data) == 0 || len(data) > 72 || password != "" {
+				log.Fatal("expected 1-72 password bytes on stdin only")
+			}
+			password = string(data)
 		}
 		if reset {
 			resetSetting()

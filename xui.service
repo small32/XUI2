@@ -5,6 +5,8 @@ Wants=network.target
 
 [Service]
 Type=simple
+Restart=on-failure
+RestartSec=5s
 WorkingDirectory=/usr/local/xui/
 EnvironmentFile=/etc/xui/role.env
 EnvironmentFile=-/etc/xui/agent.env

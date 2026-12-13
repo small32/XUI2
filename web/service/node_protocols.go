@@ -99,6 +99,7 @@ func InboundForNode(in *model.Inbound, nodeID int) (*model.Inbound, error) {
 			copy.Listen = c.Listen
 		}
 	}
+	copy.StreamSettings = NormalizeStream(copy.StreamSettings)
 	password := sharedProtocolPassword(in)
 	if password != "" || in.NodeConfigs != "" && in.NodeConfigs != "{}" {
 		if err := applySharedPassword(&copy, password); err != nil {
@@ -147,7 +148,7 @@ func ValidateNodeProtocols(in *model.Inbound) error {
 		default:
 			return fmt.Errorf("节点 %d 的协议无效", id)
 		}
-		if !json.Valid([]byte(c.Settings)) || !json.Valid([]byte(c.StreamSettings)) || !json.Valid([]byte(c.Sniffing)) {
+		if !json.Valid([]byte(c.Settings)) || !json.Valid([]byte(NormalizeStream(c.StreamSettings))) || !json.Valid([]byte(c.Sniffing)) {
 			return fmt.Errorf("节点 %d 的连接设置无效", id)
 		}
 		if _, err := InboundForNode(in, id); err != nil {

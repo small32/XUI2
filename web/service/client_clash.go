@@ -20,7 +20,7 @@ func (s *ClientService) ClashConfig(in *model.Inbound, baseURL string) ([]byte, 
 	names := []string{}
 	usedNames := clashNameSet("XUI代理")
 	for _, node := range nodes {
-		if !node.Enabled || !in.TargetsNode(node.Id) {
+		if !node.Enabled || !in.TargetsNode(node.Id) || hostOnlyAddress(node.Address) == "" {
 			continue
 		}
 		desired, err := InboundForNode(in, node.Id)
