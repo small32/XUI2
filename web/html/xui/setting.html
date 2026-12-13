@@ -185,9 +185,13 @@
                                 </div>
                                 <p>编辑后请先保存配置。立即启用将保持到下一条计划执行。修改本机代理开关后请重启面板。</p>
                                 <a-divider></a-divider>
-                                <a-space><strong>编辑配置切换计划</strong><a-switch v-model="plan.Enabled"></a-switch>
+                                <a-space><strong>启用配置自动切换计划</strong><a-switch v-model="plan.Enabled"></a-switch>
                                     <a-button @click="editTask(-1)">添加计划任务</a-button></a-space>
-                                <p>按北京时间执行，关闭后仅手动切换。保存计划后，从下一次执行时间开始切换，面板启动时按最近一条计划恢复。</p>
+                                <div style="margin:8px 0 12px;line-height:1.8">
+                                    <div><strong>开启</strong>　按北京时间自动执行已启用的任务。手动切换后，当前配置会保持到下一条任务执行。</div>
+                                    <div><strong>关闭</strong>　暂停所有自动切换，保留当前配置和已有任务，仍可手动切换。</div>
+                                    <div>修改开关后，请点击「保存配置」生效，无需重启面板。</div>
+                                </div>
                                 <div v-for="(t,i) in plan.Tasks" :key="i" style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:10px 0;border-bottom:1px solid #eee">
                                     <a-switch v-model="t.Enabled"></a-switch><strong>[[t.Time]]</strong>
                                     <span>[[dayLabel(t.Days)]]</span><span>→ [[configLabel(t.Target,plan.Names)]]</span>
