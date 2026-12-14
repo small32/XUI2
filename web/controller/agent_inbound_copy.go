@@ -20,6 +20,9 @@ func (a *AgentAPI) listAllInbounds(c *gin.Context) {
 }
 
 func (a *AgentAPI) copyInbound(c *gin.Context) {
+	if !a.ready(c) {
+		return
+	}
 	port, ok := apiPort(c)
 	if !ok {
 		return

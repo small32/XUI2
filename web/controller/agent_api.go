@@ -12,6 +12,7 @@ import (
 	"time"
 	"xui/database"
 	"xui/database/model"
+	"xui/logger"
 	"xui/web/service"
 
 	"github.com/gin-gonic/gin"
@@ -77,7 +78,10 @@ func apiError(c *gin.Context, err error) {
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(404, gin.H{"error": "inbound not found"})
 	} else {
-		c.JSON(500, gin.H{"error": err.Error()})
+		// 内部错误（可能含 SQL、文件路径、证书等敏感信息）只记录到服务端日志，
+		// 不回显给调用方；调用方只需知道请求失败。
+		logger.Warning("agent api internal error: ", err)
+		c.JSON(500, gin.H{"error": "internal server error"})
 	}
 }
 

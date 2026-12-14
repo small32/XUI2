@@ -400,7 +400,7 @@
             spinning: false,
             oldAllSetting: new AllSetting(),
             allSetting: new AllSetting(),
-            templateTab:'0', templateStatus:{}, statusError:false, taskDraft:null, taskIndex:-1, dayMode:0, monthStart:1, monthEnd:10, otherMonthDays:[],
+            templateTab:'0', templateStatus:{}, statusError:false, taskDraft:null, taskIndex:-1, dayMode:0, monthStart:1, monthEnd:10, otherMonthDays:[], excludedMonthDays:[],
             plan:{Names:['配置一','配置二'],Second:'',Enabled:false,Tasks:[]},
             dayOptions:[1,2,3,4,5,6,0].map(value=>({value,label:'周'+'日一二三四五六'[value]})),
             saveBtnDisable: true,
@@ -493,26 +493,39 @@
                 [this.monthStart,this.monthEnd]=this.monthRanges(this.taskDraft.Days)[index]||[1,10];
                 this.otherMonthDays=this.taskDraft.Days.filter(d=>this.monthStart<=this.monthEnd?
                     d<this.monthStart||d>this.monthEnd : d<this.monthStart&&d>this.monthEnd);
+                this.excludedMonthDays=[];
             },
             applyMonthRange(){this.$nextTick(()=>{if(this.taskDraft&&this.dayMode===4)this.selectMonthRange()})},
             selectMonthRange(){
                 const days=[];
                 for(let d=1;d<=31;d++){
-                    if(this.monthStart<=this.monthEnd ? d>=this.monthStart&&d<=this.monthEnd : d>=this.monthStart||d<=this.monthEnd)days.push(d);
+                    const inRange=this.monthStart<=this.monthEnd ? d>=this.monthStart&&d<=this.monthEnd : d>=this.monthStart||d<=this.monthEnd;
+                    if(inRange && !this.excludedMonthDays.includes(d))days.push(d);
                 }
                 this.taskDraft.Days=Array.from(new Set([...days,...this.otherMonthDays])).sort((a,b)=>a-b);
             },
             toggleMonthDay(d){
                 const days=this.taskDraft.Days;
                 const i=days.indexOf(d);
-                this.otherMonthDays=this.otherMonthDays.filter(day=>day!==d);
-                if(i<0)this.otherMonthDays.push(d);
-                if(i<0)days.push(d);else days.splice(i,1);
+                const inRange=this.monthStart<=this.monthEnd ? d>=this.monthStart&&d<=this.monthEnd : d>=this.monthStart||d<=this.monthEnd;
+                if(i<0){
+                    days.push(d);
+                    this.excludedMonthDays=this.excludedMonthDays.filter(day=>day!==d);
+                    if(!inRange)this.otherMonthDays.push(d);
+                }else{
+                    days.splice(i,1);
+                    if(inRange){
+                        if(!this.excludedMonthDays.includes(d))this.excludedMonthDays.push(d);
+                    }else{
+                        this.otherMonthDays=this.otherMonthDays.filter(day=>day!==d);
+                    }
+                }
             },
             editTask(i){
                 this.taskIndex=i;
                 this.taskDraft=i<0?{Time:'08:00',Days:[1,2,3,4,5,6,0],Target:1,Enabled:true}:JSON.parse(JSON.stringify(this.plan.Tasks[i]));
                 this.otherMonthDays=[];
+                this.excludedMonthDays=[];
                 this.monthStart=1;
                 this.monthEnd=10;
                 if(this.taskDraft.Monthly){
@@ -527,7 +540,7 @@
                 const monthly=e.target.value===4;
                 if(this.taskDraft.Monthly&&!monthly)this.taskDraft.Days=[];
                 this.$set(this.taskDraft,'Monthly',monthly);
-                if(monthly){this.otherMonthDays=[];this.selectMonthRange();return}
+                if(monthly){this.otherMonthDays=[];this.excludedMonthDays=[];this.selectMonthRange();return}
                 const days=[[1,2,3,4,5,6,0],[1,2,3,4,5],[6,0]][e.target.value];
                 if(days)this.taskDraft.Days=days;
             },

@@ -79,6 +79,11 @@ func (s *UserService) CheckUser(username string, password string) *model.User {
 		if hashed, hErr := HashPassword(password); hErr == nil {
 			_ = db.Model(model.User{}).Where("id = ?", user.Id).Update("password", hashed).Error
 			user.Password = hashed
+		} else {
+			// 明文密码过长（bcrypt 上限 72 字节）无法升级。拒绝登录并清空内存中的
+			// 明文，避免它随会话进入 Cookie 或日志；提示管理员用命令行重置密码。
+			logger.Warning("check user: 明文密码无法升级为 bcrypt（可能超过 72 字节），拒绝该账号登录: ", hErr)
+			return nil
 		}
 	}
 	return user
