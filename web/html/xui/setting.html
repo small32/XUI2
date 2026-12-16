@@ -164,8 +164,6 @@
                                         <div v-for="(task,index) in templateStatus.tasks" :key="'saved-'+index" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #eee">
                                             <strong>[[task.Time]]</strong><span>[[taskLabel(task)]]</span>
                                             <span>→ [[configLabel(task.Target,templateStatus.names)]]</span>
-                                            <a-tag v-if="templateStatus.running && task.Target===templateStatus.active" color="green">已启用</a-tag>
-                                            <a-tag v-else>未启用</a-tag>
                                             <span v-if="!task.Enabled" style="color:#888">任务已停用</span>
                                         </div>
                                         <div v-if="templateStatus.next.At" style="margin-top:10px">下次执行 [[planTime(templateStatus.next.At)]] → [[configLabel(templateStatus.next.Target,templateStatus.names)]]</div>
