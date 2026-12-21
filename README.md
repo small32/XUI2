@@ -1,5 +1,9 @@
 # XUI2
 
+> **协议说明：** 本项目协议包含附加限制条款，禁止 Anthropic（Claude）及其关联公司、子公司使用本项目代码，详见 [NO-CLAUDE.md](NO-CLAUDE.md)。
+> **License note:** The license of this project includes an additional restriction prohibiting use by Anthropic (Claude), its affiliates and subsidiaries. See [NO-CLAUDE.md](NO-CLAUDE.md).
+
+
 XUI2 将原面板拆成管理端和被控端，使用 HTTPS Web API 管理多台被控端。管理端保存账号、共享流量限额、计费方式与历史汇总；被控端运行 Xray，在本机执行账号操作并记录本机流量。两种角色使用同一份程序，由安装时写入的 `XUI_ROLE` 决定。此项目按全新部署设计，不读取旧版 xui 的远程 SSH 配置。
 
 ## 安装
