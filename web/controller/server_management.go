@@ -38,6 +38,7 @@ func NewServerManagementController(g *gin.RouterGroup) *ServerManagementControll
 	g.POST("/server/nodes/delete/:id", a.deleteNode)
 	g.POST("/server/nodes/force-delete/:id", a.forceDeleteNode)
 	g.POST("/server/tasks", a.tasks)
+	g.POST("/server/tasks/cleanup", a.cleanupTasks)
 	g.POST("/server/traffic", a.traffic)
 	g.GET("/traffic-summary", a.summaryPage)
 	g.POST("/traffic-summary/list", a.summary)
@@ -168,6 +169,17 @@ func (a *ServerManagementController) forceDeleteNode(c *gin.Context) {
 func (a *ServerManagementController) tasks(c *gin.Context) {
 	v, err := a.service.PendingTasks()
 	jsonObj(c, v, err)
+}
+func (a *ServerManagementController) cleanupTasks(c *gin.Context) {
+	var form struct {
+		Scope string `json:"scope" form:"scope"`
+	}
+	if err := c.ShouldBind(&form); err != nil {
+		jsonMsg(c, "清理同步任务", err)
+		return
+	}
+	removed, err := a.service.CleanupSyncTasks(form.Scope)
+	jsonObj(c, removed, err)
 }
 func (a *ServerManagementController) traffic(c *gin.Context) {
 	v, err := a.service.Traffic()

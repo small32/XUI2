@@ -873,3 +873,24 @@ func (s *ServerManagementService) PendingTasks() ([]model.SyncTask, error) {
 	err := database.GetDB().Where("status IN ?", []string{"pending", "abandoned"}).Order("id DESC").Find(&tasks).Error
 	return tasks, err
 }
+
+// CleanupSyncTasks 清理同步任务记录。scope 为 "abandoned" 时只清理已放弃的任务；
+// 为 "all" 时清理全部记录（含待重试与已完成），待重试任务随之放弃。
+// 持有派发锁，保证清理期间没有任务处于 inflight 状态。
+func (s *ServerManagementService) CleanupSyncTasks(scope string) (int64, error) {
+	managerRemoteMu.Lock()
+	defer managerRemoteMu.Unlock()
+	managerMu.Lock()
+	defer managerMu.Unlock()
+	var query *gorm.DB
+	switch scope {
+	case "abandoned":
+		query = database.GetDB().Where("status = ?", "abandoned")
+	case "all":
+		query = database.GetDB().Where("1 = 1")
+	default:
+		return 0, errors.New("不支持的清理范围")
+	}
+	result := query.Delete(&model.SyncTask{})
+	return result.RowsAffected, result.Error
+}
